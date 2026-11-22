@@ -65,7 +65,7 @@ Cycles CPU, no display server). What exists and runs:
 | F1 GT sets: 24 views, 2 rigs | working | canonical `data/gt24_flat` (soup, spec 0, direct-only); reference `gt24_lambert` (smooth); stress `gt24` (spec 0.5) |
 | F1 CPU rasteriser (geometry pass) | working, 8 tests | 24/24 views; albedo PSNR 34.4-55.4 dB, normal error 0.5 deg median |
 | F1 shading pass (soft shadows, face normals) | working, 13 tests | PCF shadows on `gt24_flat`: rig A 29.14 dB median (min 24.59), rig B 30.41 held out |
-| F1 albedo solve + low-evidence prior | working, 7 tests | median face error 16.3% -> 2.3%, weak-190 22.6% -> 1.1%, held-out relight 22.88 -> 25.65 dB |
+| F1 albedo solve + low-evidence prior | working, 7 tests | on `gt24_flat`: median face error 16.3% -> 2.32%, weak-190 26.1% -> 0.86%, held-out relight 27.78 -> 29.99 dB, lambda_rel 1000 |
 | Geometric prune + coverage metrics | working, 19 tests | `tsp.prune` CLI, `scripts/analyze_coverage.py` |
 | Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (47 tests) |
 | Smoke harness with regression guards | working | `./scripts/smoke.sh` -> SMOKE OK, includes raster validation |
@@ -445,8 +445,15 @@ they track shadow shape, not the prior.
    albedo re-sweep.
 2. Re-run the albedo sweep against `data/gt24_flat` and re-select `lambda`. The data term
    changed class with the GT, so do not carry 1000 over without re-measuring.
-3. Then the F1 verdict: `tsp.metrics.relight_verdict` with relight PSNR(B) vs novel-view PSNR(A),
-   albedo RMSE and normal angular error against the canonical GT.
+3. ~~Run the F1 verdict~~ — **pass 2026-11-22** against `gt24_flat`: novel-view rig A 29.14 dB,
+   held-out relight rig B 29.99 dB (relight is 0.84 dB *better* than novel), albedo RMSE 0.010
+   (from the material aggregates; gate < 0.05), normal median error 0.5 deg (gate < 15).
+   `relight_verdict` returns pass on all four checks. The relight-beats-novel result is worth a
+   second look later: it suggests the rig B views are easier (more direct light) rather than the
+   decomposition being perfect.
+4. Post-swap residuals to revisit: v022/v023 at ~25 dB (direct-dominant, unchanged by the GT
+   swap) and v000/v001 at +0.4/+0.8 dB. Both are outside the F1 pass criteria but are the next
+   quality gap.
 
 ## Layout
 
