@@ -274,6 +274,20 @@ The isolated AREA render is the clearest evidence: **21.40 -> 30.44 dB** at unit
 lum_ratio 0.893 -> 0.986. The area light was the one whose shadow map was max-filtered, and it
 was 11% dark from self-shadowing even as it leaked through thin occluders.
 
+The sun map is rendered at 2x the frame, so the same texel count is a *half-size* world bias.
+Attempting to "correct" that by scaling the sun bias up to match the area light's world units
+was measured and rejected:
+
+```
+sun bias scale (k=4)   rig A med/min    rig B med    lum_ratio
+1.0 (kept)             25.64 / 22.30    27.73        0.974
+1.5                    24.52 / 22.19    27.39        0.975
+2.0                    24.23 / 21.45    27.25        0.974
+3.0                    24.06 / 20.27    27.04        0.976
+```
+
+Tighter sun shadows are the ones that match Cycles, so the asymmetry stays.
+
 Rig A median **23.94 -> 25.64 dB** (+1.70). Rig A min moves 22.85 -> 22.30 and rig B median
 28.19 -> 27.73, and that loss is not noise: it is concentrated in the views where the old leak
 was acting as a crude ambient term. Per view, rig A:
