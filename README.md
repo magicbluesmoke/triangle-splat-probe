@@ -52,6 +52,57 @@ Pass criteria:
 Fail signature: relight PSNR collapses while novel-view PSNR holds — that is baked lighting in the
 albedo, and it is the failure mode that would sink the whole idea.
 
+## Status (2026-11-21)
+
+Scaffold is built and the pipeline is verified end to end on this host (Blender 4.5.16 LTS,
+Cycles CPU, no display server). What exists and runs:
+
+| Piece | State | Evidence |
+|---|---|---|
+| COFF/OFF -> npz handoff + OBJ export | working, tested | `tsp.off_io selftest`, 800 verts / 400 faces round-trip |
+| F0 lit soup render (beauty/albedo/normal) | working | 2 views rendered, quantitative report generated |
+| F0 quantitative analyzer | working | N·L correlation 0.71, fitted light within 24 deg of the key |
+| F1 procedural GT scene (2 rigs, cameras, A/B) | working | `psnr(A,B)=9.98 dB`, `psnr(A,albedo)=14.75 dB` |
+| F1 soup-driven GT (`--soup`) | working | same triangles the probe will optimise |
+| Metrics + verdict gate | working, 13 tests | `pytest -q` green |
+| Smoke harness with regression guards | working | `./scripts/smoke.sh` -> SMOKE OK |
+
+Measured on the synthetic set (480x270, 64 samples, Cycles CPU):
+
+```
+rig A vs rig B          9.98 dB   -> the two lighting conditions are genuinely different
+beauty vs albedo       14.75 dB   -> lighting is visible, not baked into the colour
+F0 N·L correlation      0.71      -> shading follows surface orientation
+F0 fitted light error   ~24 deg   -> recovered from the render alone; offset is the fill light
+F0 object coverage      20-23%    -> framable, not a speck
+F0 clipping             0.0       -> after fixing the 800 W key light down to 120 W
+```
+
+Three bugs the smoke run caught, now guarded by assertions in `scripts/smoke.sh`:
+
+1. Flat-pass materials leaked into the next view's beauty render (view 2 rendered as emission).
+2. The normal pass silently aliased the albedo pass because the material lookup ran on already
+   renamed slots.
+3. The synthetic set had a ceiling above the sun and a front wall in front of the camera, so the
+   "lit" renders were unlit noise.
+
+## Known gaps
+
+- **No differentiable rasteriser yet.** That is the second half of F1: fit per-triangle
+  albedo/roughness against rig A, then evaluate under rig B. ~400 lines of plain PyTorch
+  (project, SDF window, depth sort, composite) because no CUDA path exists on this GPU.
+- **Real COFF not downloaded.** The authors publish Garden/Room `.off` behind a Google Drive
+  folder that requires a browser session; download manually into `data/external/` and run
+  `python -m tsp.off_io convert <file>.off data/external/<name>.npz`.
+- **No frame timing.** Cycles is not an engine: F0 answers "does it read as a surface", not
+  "what does it cost in ms". Frame budget needs the later Godot/Vulkan pass.
+
+## Next actions
+
+1. Download the published Room `.off`, convert, run F0 — first real-data facet test.
+2. Write the PyTorch SDF-window rasteriser and the rig-A fitting loop.
+3. Run the rig-B evaluation, apply `tsp.metrics.relight_verdict`, record the go/no-go.
+
 ## Layout
 
 ```

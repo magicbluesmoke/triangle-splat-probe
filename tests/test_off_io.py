@@ -90,6 +90,15 @@ def test_normal_angular_error_zero_for_identical() -> None:
     assert out["median"] < 2.0
 
 
+def test_ssim_color_and_gray() -> None:
+    rng = np.random.default_rng(0)
+    color = rng.integers(0, 255, (16, 16, 3), dtype=np.uint8)
+    gray = rng.integers(0, 255, (16, 16), dtype=np.uint8)
+    assert metrics.ssim(color, color) > 0.99
+    assert metrics.ssim(gray, gray) > 0.99
+    assert metrics.ssim(color, rng.integers(0, 255, (16, 16, 3), dtype=np.uint8)) < 0.9
+
+
 def test_verdict_fails_on_relight_collapse() -> None:
     v = metrics.relight_verdict(
         psnr_novel_a=32.0, psnr_relight_b=22.0, albedo_rmse_value=0.02, normal_median_deg=8.0

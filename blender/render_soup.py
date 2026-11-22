@@ -119,7 +119,7 @@ def add_light(name, kind, location, energy, size=2.0, color=(1, 1, 1), target=(0
     return obj
 
 
-def set_rig(key_energy=800.0, fill_energy=250.0):
+def set_rig(key_energy=120.0, fill_energy=40.0):
     """Deterministic two-light rig. Same rig for every viewpoint, so lighting is not a variable."""
     add_light("key", "AREA", (2.2, -2.0, 3.2), key_energy, size=2.5, target=(0, 0, 0))
     add_light("fill", "AREA", (-2.6, 1.4, 1.6), fill_energy, size=3.0, color=(0.85, 0.9, 1.0))

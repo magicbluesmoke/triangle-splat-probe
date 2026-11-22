@@ -281,6 +281,69 @@ def restore_materials(snapshot):
             slot.material = mat
 
 
+def build_from_soup(npz_path: Path):
+    """Load a triangle soup and build the set from it, so GT and probe share identical geometry."""
+    from tsp.off_io import load_npz
+
+    soup = load_npz(npz_path)
+    mesh = bpy.data.meshes.new("soup")
+    mesh.from_pydata(soup.verts.tolist(), [], soup.faces.tolist())
+    mesh.update()
+    col = mesh.color_attributes.new(name="Col", type="FLOAT_COLOR", domain="CORNER")
+    lin = np.where(
+        soup.colors[:, :3].astype(np.float64) / 255.0 <= 0.04045,
+        (soup.colors[:, :3].astype(np.float64) / 255.0) / 12.92,
+        (((soup.colors[:, :3].astype(np.float64) / 255.0) + 0.055) / 1.055) ** 2.4,
+    )
+    for poly in mesh.polygons:
+        c = lin[poly.index]
+        for li in poly.loop_indices:
+            col.data[li].color = (float(c[0]), float(c[1]), float(c[2]), 1.0)
+    obj = bpy.data.objects.new("soup", mesh)
+    bpy.context.collection.objects.link(obj)
+
+    mat = bpy.data.materials.new("soup_shaded")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    vcol = nt.nodes.new("ShaderNodeVertexColor")
+    vcol.layer_name = "Col"
+    bsdf.inputs["Roughness"].default_value = 0.6
+    bsdf.inputs["Metallic"].default_value = 0.0
+    nt.links.new(vcol.outputs["Color"], bsdf.inputs["Base Color"])
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    obj.data.materials.append(mat)
+    return obj
+
+
+def soup_flat_material(kind):
+    mat = bpy.data.materials.new(f"soup_{kind}")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    emit = nt.nodes.new("ShaderNodeEmission")
+    if kind == "albedo":
+        vcol = nt.nodes.new("ShaderNodeVertexColor")
+        vcol.layer_name = "Col"
+        nt.links.new(vcol.outputs["Color"], emit.inputs["Color"])
+    else:
+        geo = nt.nodes.new("ShaderNodeNewGeometry")
+        mul = nt.nodes.new("ShaderNodeVectorMath")
+        mul.operation = "MULTIPLY"
+        mul.inputs[1].default_value = (0.5, 0.5, 0.5)
+        add = nt.nodes.new("ShaderNodeVectorMath")
+        add.operation = "ADD"
+        add.inputs[1].default_value = (0.5, 0.5, 0.5)
+        nt.links.new(geo.outputs["Normal"], mul.inputs[0])
+        nt.links.new(mul.outputs["Vector"], add.inputs[0])
+        nt.links.new(add.outputs["Vector"], emit.inputs["Color"])
+    nt.links.new(emit.outputs["Emission"], out.inputs["Surface"])
+    return mat
+
+
 def export_soup(path: Path) -> dict:
     """Export the whole scene as one triangle soup with ground-truth albedo colours."""
     dg = bpy.context.evaluated_depsgraph_get()
@@ -318,6 +381,11 @@ def main() -> int:
     ap.add_argument("--flat-samples", type=int, default=4)
     ap.add_argument("--dist", type=float, default=2.6)
     ap.add_argument("--both-rigs", action="store_true", default=True)
+    ap.add_argument(
+        "--soup",
+        default=None,
+        help="render an existing .npz soup instead of the procedural room; GT and probe then share geometry",
+    )
     args = ap.parse_args(argv)
 
     W, H = (int(x) for x in args.res.lower().split("x"))
@@ -325,7 +393,14 @@ def main() -> int:
     (out / "gt").mkdir(parents=True, exist_ok=True)
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    _, objects = build_room()
+    soup_mode = bool(args.soup)
+    if soup_mode:
+        soup_obj = build_from_soup(Path(args.soup))
+        soup_shaded = soup_obj.data.materials[0]
+        scene_stats = {"soup": str(args.soup), "faces": len(soup_obj.data.polygons)}
+        (out / "scene.npz").write_bytes(Path(args.soup).read_bytes())
+    else:
+        _, objects = build_room()
 
     world = bpy.data.worlds.new("W")
     world.use_nodes = True
@@ -333,7 +408,7 @@ def main() -> int:
     world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.12
     bpy.context.scene.world = world
 
-    scene_stats = export_soup(out / "scene.npz")
+    scene_stats = {"soup": str(args.soup)} if soup_mode else export_soup(out / "scene.npz")
 
     rigs = [rig_a(), rig_b()]
     (out / "rigs.json").write_text(json.dumps(rigs, indent=2))
@@ -371,13 +446,24 @@ def main() -> int:
         clear_lights()
         bpy.context.scene.world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.0
         setup_render((W, H), args.flat_samples)
-        swap_all_materials("albedo")
-        render_to(out / "gt" / f"{name}_albedo.png")
-        swap_all_materials("normal")
-        render_to(out / "gt" / f"{name}_normal.png")
+        if soup_mode:
+            alb = soup_flat_material("albedo")
+            nrm = soup_flat_material("normal")
+            soup_obj.data.materials[0] = alb
+            render_to(out / "gt" / f"{name}_albedo.png")
+            soup_obj.data.materials[0] = nrm
+            render_to(out / "gt" / f"{name}_normal.png")
+        else:
+            swap_all_materials("albedo")
+            render_to(out / "gt" / f"{name}_albedo.png")
+            swap_all_materials("normal")
+            render_to(out / "gt" / f"{name}_normal.png")
 
         # restore real materials and ambience, or the next view renders as a flat pass
-        restore_materials(snap)
+        if not soup_mode:
+            restore_materials(snap)
+        else:
+            soup_obj.data.materials[0] = soup_shaded
         bpy.context.scene.world.node_tree.nodes["Background"].inputs["Strength"].default_value = ambience
 
         bpy.data.objects.remove(cam, do_unlink=True)

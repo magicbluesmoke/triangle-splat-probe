@@ -36,8 +36,9 @@ def ssim(a: np.ndarray, b: np.ndarray) -> float:
     from skimage.metrics import structural_similarity
 
     a, b = _to_float(a), _to_float(b)
-    ch = None if a.ndim == 2 else a.shape[-1]
-    return float(structural_similarity(a, b, channel_axis=ch, data_range=1.0))
+    if a.ndim == 2:
+        return float(structural_similarity(a, b, data_range=1.0))
+    return float(structural_similarity(a, b, channel_axis=-1, data_range=1.0))
 
 
 def albedo_rmse(pred: np.ndarray, gt: np.ndarray, mask: np.ndarray | None = None) -> float:
