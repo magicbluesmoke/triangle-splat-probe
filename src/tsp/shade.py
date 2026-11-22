@@ -17,7 +17,6 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from scipy.ndimage import maximum_filter
 
 from tsp.raster import camera_rays, corner_normals, rasterize
 
@@ -37,6 +36,13 @@ SUN_PENUMBRA_M = 0.5
 # the shadow from the occluder and shifts every edge.
 SUN_BIAS_FRAC = 0.005
 SUN_SHADOW_MULT = 2
+# Shadow-map bias in texels of the map's own footprint at the receiver. One
+# texel is the depth quantisation itself; 2.0 leaves room for the interpolated
+# surface differing from the rasterised triangle without punching through.
+PCF_BIAS_TEXELS = 4.0
+# Half-width of the PCF kernel in texels. 0 is a single texel: tightest
+# shadows, no dilation, and the correct rounding makes it viable.
+PCF_RADIUS = 1
 
 
 def scene_bounds(verts: np.ndarray) -> tuple[np.ndarray, float]:
@@ -232,6 +238,53 @@ def cube_lit(P: np.ndarray, light: dict, cams, depths, res, bias: float) -> np.n
     return finite & lit
 
 
+def _pcf_lit(
+    P: np.ndarray,
+    cam: dict,
+    depth: np.ndarray,
+    res: tuple[int, int],
+    k_bias: float,
+) -> np.ndarray:
+    """Fraction of a 3x3 texel neighbourhood that sees each point (true PCF).
+
+    Two things matter here and both were wrong before:
+
+    * index the map at the *nearest* texel. ``floor`` lands a receiver a whole
+      texel off its own depth, so it self-shadows and needs a crutch.
+    * never take the farthest depth in the neighbourhood. ``maximum_filter``
+      does exactly that, which dilates the occluder away and leaks light past
+      thin geometry (measured: the gold patch received 1.1-2.8x its true
+      irradiance, which dragged its fitted albedo 5x low). Averaging nine
+      individual depth tests gives a penumbra instead of a hole punch.
+
+    The bias is in world units at the receiver, ``k_bias`` texels of the shadow
+    map's own footprint, so it scales with distance instead of being a constant
+    guessed per light type.
+    """
+    u, v, zc = project_points(P, cam, res)
+    focal = camera_rays(cam, res)[2]
+    footprint = np.where(np.isfinite(zc), zc, 0.0) / max(focal, 1e-9)
+    bias = k_bias * footprint
+    finite = np.isfinite(u) & np.isfinite(v) & np.isfinite(zc)
+    inside = finite & (u >= 0) & (u < res[0]) & (v >= 0) & (v < res[1])
+    ui = np.clip(np.floor(np.where(inside, u, 0.0) + 0.5), 0, res[0] - 1).astype(np.int64)
+    vi = np.clip(np.floor(np.where(inside, v, 0.0) + 0.5), 0, res[1] - 1).astype(np.int64)
+    lit = np.zeros(P.shape[0], dtype=np.float64)
+    r = int(PCF_RADIUS)
+    n = 0
+    for dy in range(-r, r + 1):
+        yy = np.clip(vi + dy, 0, res[1] - 1)
+        for dx in range(-r, r + 1):
+            xx = np.clip(ui + dx, 0, res[0] - 1)
+            d = depth[yy, xx]
+            lit += ((~np.isfinite(d)) | (zc <= d + bias)).astype(np.float64)
+            n += 1
+    lit /= float(n)
+    # outside the shadow map is assumed lit; otherwise coverage gaps read as
+    # shadow, which silently darkens the whole pass
+    return np.where(inside, lit, 1.0)
+
+
 def visibility(
     verts: np.ndarray,
     faces: np.ndarray,
@@ -244,9 +297,6 @@ def visibility(
 ) -> np.ndarray:
     """Fraction of light samples that see each point (soft shadow term)."""
     offsets = _jitter(light, centre, radius, n_samples)
-    bias = SUN_BIAS_FRAC * radius if light["kind"] == "SUN" else 0.002 * float(
-        np.linalg.norm(centre - light["pos"])
-    )
     if light["kind"] == "POINT":
         # Sample the emitter sphere and rebuild the cube map from each sample.
         # Jittering the receiver by the sphere radius punches sample points
@@ -272,20 +322,13 @@ def visibility(
     sres = (SUN_SHADOW_MULT * res[0], SUN_SHADOW_MULT * res[1]) if light["kind"] == "SUN" else res
     cam = light_camera(light, centre, radius, sres)
     depth = rasterize(verts, faces, cam, sres)["depth"]
-    vis = np.zeros(P.shape[0], dtype=np.float32)
+    vis = np.zeros(P.shape[0], dtype=np.float64)
+    # Same texel count on the 2x sun map means a finer world-space bias than the
+    # area light gets. That asymmetry is measured, not derived: scaling it up to
+    # match the area light's world bias cost 0.8 dB (see the sun sweep in the
+    # README), so the tight sun bias stays.
     for off in offsets:
-        u, v, zq = project_points(P + off, cam, sres)
-        finite = np.isfinite(u) & np.isfinite(v)
-        u = np.where(finite, u, -1.0)
-        v = np.where(finite, v, -1.0)
-        ui = np.clip(np.floor(u), 0, sres[0] - 1)
-        vi = np.clip(np.floor(v), 0, sres[1] - 1)
-        dmap = depth[vi.astype(np.int64), ui.astype(np.int64)]
-        inside = finite & (u >= 0) & (u < sres[0]) & (v >= 0) & (v < sres[1])
-        lit = (~np.isfinite(dmap)) | (zq <= dmap + bias)
-        # outside the shadow map is assumed lit; otherwise coverage gaps read as
-        # shadow, which silently darkens the whole pass
-        vis += (finite & (~inside | lit)).astype(np.float32)
+        vis += _pcf_lit(P + off, cam, depth, sres, PCF_BIAS_TEXELS)
     return vis / float(len(offsets))
 
 
@@ -359,20 +402,7 @@ def area_irradiance(
             focal = 0.62 * W * dist / (2.0 * radius)
             cam = _look_at_cam(Q, centre, focal * 36.0 / W)
             depth = rasterize(verts, faces, cam, res)["depth"]
-            u, v, zq = project_points(P, cam, res)
-            finite = np.isfinite(u) & np.isfinite(v)
-            inside = finite & (u >= 0) & (u < res[0]) & (v >= 0) & (v < res[1])
-            uu = np.where(inside, u, -1.0)
-            vv = np.where(inside, v, -1.0)
-            ui = np.clip(np.floor(uu), 0, res[0] - 1).astype(np.int64)
-            vi = np.clip(np.floor(vv), 0, res[1] - 1).astype(np.int64)
-            # Shadow map is coarse (one map over a 140-degree FOV): a receiver
-            # can land a pixel away from its true depth, so compare against the
-            # farthest depth in a 3x3 neighbourhood instead of one texel.
-            dmap = maximum_filter(depth, size=3, mode="nearest")[vi, ui]
-            bias = 0.004 * dist
-            lit = (~np.isfinite(dmap)) | (zq <= dmap + bias)
-            vis = finite & (~inside | lit)
+            vis = _pcf_lit(P, cam, depth, res, PCF_BIAS_TEXELS)
             e = (light["power"] / math.pi) * cos_s * cos_l / d2 * vis
             acc += e[:, None] * light["color"][None, :]
             vis_acc += vis

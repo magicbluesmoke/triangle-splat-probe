@@ -7,7 +7,14 @@ import math
 import numpy as np
 
 from tsp.raster import encode_srgb
-from tsp.shade import _jitter, cube_lit, gt_albedo_from_soup, parse_lights, scene_bounds
+from tsp.shade import (
+    _jitter,
+    _pcf_lit,
+    cube_lit,
+    gt_albedo_from_soup,
+    parse_lights,
+    scene_bounds,
+)
 
 RIG_A = {
     "name": "A",
@@ -81,3 +88,64 @@ def test_srgb_round_trip() -> None:
 def test_lambert_term_is_zero_for_grazing_light() -> None:
     # sanity on the units: albedo/pi * E * cos, with cos=0 at grazing
     assert math.isclose(math.cos(math.pi / 2), 0.0, abs_tol=1e-12)
+
+
+# --- shadow-map lookup: the round-to-nearest + PCF contract -------------------
+# These exist because the previous implementation (floor indexing plus a 3x3
+# max-filtered depth compare) was two compensating errors: the floor offset made
+# receivers self-shadow and the max filter hid it by taking the *farthest* depth
+# in the neighbourhood, which dilated occluders away and leaked light through
+# thin geometry. The tests pin the contract so that cannot creep back.
+
+CAM = {"location": [0.0, 0.0, 0.0], "rotation_euler": [0.0, 0.0, 0.0], "lens": 36.0}
+RES = (640, 480)  # focal_px == 640, so the texel footprint at z is z/640
+
+
+def _flat_map(z: float) -> np.ndarray:
+    return np.full((RES[1], RES[0]), z, dtype=np.float64)
+
+
+def test_pcf_centre_hit_is_lit_when_in_front_of_the_map() -> None:
+    depth = _flat_map(12.0)
+    lit = _pcf_lit(np.array([[0.0, 0.0, -10.0]]), CAM, depth, RES, 4.0)
+    assert lit[0] == 1.0
+
+
+def test_pcf_centre_hit_is_dark_behind_the_map() -> None:
+    depth = _flat_map(8.0)
+    lit = _pcf_lit(np.array([[0.0, 0.0, -10.0]]), CAM, depth, RES, 4.0)
+    assert lit[0] == 0.0
+
+
+def test_pcf_averages_the_kernel_instead_of_dilating_the_occluder() -> None:
+    # one texel of the 3x3 neighbourhood is a hole: light must pass only 1/9,
+    # not 9/9, which is what a max-filtered depth compare would return
+    depth = _flat_map(8.0)
+    depth[241, 321] = 100.0
+    lit = _pcf_lit(np.array([[0.0, 0.0, -10.0]]), CAM, depth, RES, 4.0)
+    assert math.isclose(float(lit[0]), 1.0 / 9.0, abs_tol=1e-9)
+
+
+def test_pcf_indices_the_nearest_texel_not_the_floor() -> None:
+    # u = 320.8 rounds to texel 321, which holds a near surface, so that one
+    # sample is shadowed and the rest of the kernel is not: 8/9. Indexing with
+    # floor would read texel 320 for every sample and return 9/9.
+    depth = _flat_map(20.0)
+    depth[240, 321] = 8.0
+    lit = _pcf_lit(np.array([[0.0125, 0.0, -10.0]]), CAM, depth, RES, 0.0)
+    assert math.isclose(float(lit[0]), 8.0 / 9.0, abs_tol=1e-9)
+
+
+def test_pcf_bias_is_in_world_units_at_the_receiver() -> None:
+    # bias = k * z/focal; at z=10 and focal=640 four texels is 0.0625 world
+    # units, so a surface 0.05 behind the map is lit and 0.10 behind is not
+    near = _pcf_lit(np.array([[0.0, 0.0, -10.05]]), CAM, _flat_map(10.0), RES, 4.0)
+    far = _pcf_lit(np.array([[0.0, 0.0, -10.10]]), CAM, _flat_map(10.0), RES, 4.0)
+    assert near[0] == 1.0
+    assert far[0] == 0.0
+
+
+def test_pcf_outside_the_map_is_lit() -> None:
+    depth = _flat_map(8.0)
+    lit = _pcf_lit(np.array([[100.0, 0.0, -10.0]]), CAM, depth, RES, 4.0)
+    assert lit[0] == 1.0

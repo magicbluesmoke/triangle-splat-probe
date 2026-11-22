@@ -64,10 +64,10 @@ Cycles CPU, no display server). What exists and runs:
 | F0 quantitative analyzer | working | N·L correlation 0.71, fitted light within 24 deg of the key |
 | F1 GT set: 24 views, 2 rigs, soup geometry | working | `data/gt24` (96 renders, direct-only Cycles); `psnr(A,B)=9.32 dB` |
 | F1 CPU rasteriser (geometry pass) | working, 8 tests | 24/24 views; albedo PSNR 34.4-55.4 dB, normal error 0.5 deg median |
-| F1 shading pass (soft shadows, smooth normals) | working, 7 tests | one_sided settled: rig A 23.94 dB median (min 22.85) on the canonical GT, rig B 28.19 held out |
-| F1 albedo solve + low-evidence prior | working, 7 tests | median face error 16.3% -> 1.9%, weak-190 85% -> 1.7%, held-out relight 23.02 -> 25.37 dB |
+| F1 shading pass (soft shadows, smooth normals) | working, 13 tests | PCF shadows: rig A 25.64 dB median (min 22.30) on the canonical GT, rig B 27.73 held out |
+| F1 albedo solve + low-evidence prior | working, 7 tests | median face error 16.3% -> 2.3%, weak-190 22.6% -> 1.1%, held-out relight 22.88 -> 25.65 dB |
 | Geometric prune + coverage metrics | working, 19 tests | `tsp.prune` CLI, `scripts/analyze_coverage.py` |
-| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (41 tests) |
+| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (47 tests) |
 | Smoke harness with regression guards | working | `./scripts/smoke.sh` -> SMOKE OK, includes raster validation |
 
 Measured on the synthetic set (640x480, 64 samples, Cycles CPU):
@@ -225,10 +225,13 @@ so exposure and albedo are right. Two defects dominated the remaining gap and bo
 1. **The isolated-render labels were wrong.** `render_calib.py` indexed `bpy.data.objects`,
    which is alphabetical, not creation order, so key and fill were swapped in every
    "isolated" image (`A_key.png` was the area light). Selection is now by object name.
-2. **~2x darkening on oblique views was a shadow-map sampling bug**, not the convention:
-   `floor()` instead of `round()` on the projected pixel put receivers a texel off their
-   true depth, so ~40% of every area-lit surface self-shadowed; a single 140 deg area map
-   also needs a 3x3 max-filtered depth compare.
+2. **~2x darkening on oblique views was a shadow-map sampling bug**, not the convention: a
+   receiver was compared against the *farthest* depth in a 3x3 neighbourhood because `floor()`
+   indexing put it a texel off its own depth. That dilation hid the self-shadowing but also
+   punched light through thin occluders. Measured on the gold patch: 1.1-2.8x its true
+   irradiance in every view, which dragged its fitted albedo 5x low. The lookup is now
+   round-to-nearest with a 3x3 PCF of nine individual depth tests and a bias in world units at
+   the receiver (`_pcf_lit`, six regression tests in `tests/test_shade.py`).
 
 The two-sided convention, settled on the isolated per-light renders at v000 (16 samples),
 three candidates scored per view:
@@ -240,8 +243,53 @@ two_sided  28.59 dB
 ```
 
 One-sided fits are now all near 1.0 (SUN 1.02, AREA 0.895, POINT 0.994), so Blender's light
-units map onto the analytic model directly. Rig A median is 24.80 dB (min 21.78) on the
-specular GT and 23.94 dB (min 22.85) on the pure-Lambertian GT; rig B, held out, 29.06 / 28.19.
+units map onto the analytic model directly.
+
+### Shadow lookup: PCF replaces the max-filtered compare
+
+Both `visibility()` and `area_irradiance()` were comparing a receiver against the farthest of
+nine neighbouring shadow-map depths. That is not a filter, it is a hole punch: any texel in the
+3x3 read as "far" made the receiver fully lit, so light leaked one texel past every occluder.
+It was invisible on big open surfaces and fatal on thin ones. Gold patch, model irradiance over
+Cycles: 1.1-2.8x in every view.
+
+The lookup now rounds to the nearest texel, averages nine independent depth tests, and takes a
+bias in world units at the receiver (`k * z / focal`), which scales with distance instead of
+being a per-light-type constant. `PCF_BIAS_TEXELS = 4.0` was chosen on the isolated per-light
+renders and the gate, not guessed:
+
+```
+config (canonical GT, 4 samples)      A_key   A_fill   rig A med/min   rig B med
+floor + 3x3 max (previous)            19.55   21.40    23.94 / 22.85   28.19
+round + 1x1, k=1..4                   18.8-19.4  29.1-29.3    --      --
+round + 3x3 PCF, k=1                  19.45   29.19    24.54 / 22.10   27.61
+round + 3x3 PCF, k=2                  19.88   30.35    25.09 / 22.23   27.80
+round + 3x3 PCF, k=3                  19.67   30.43    25.59 / 22.30   27.78
+round + 3x3 PCF, k=4                  19.43   30.44    25.64 / 22.30   27.73
+round + 3x3 PCF, k=6                  18.98   30.42    25.25 / 22.28   27.64
+round + 3x3 PCF, k=8                   --      --      24.84 / 22.23   27.56
+```
+
+The isolated AREA render is the clearest evidence: **21.40 -> 30.44 dB** at unit gain, with
+lum_ratio 0.893 -> 0.986. The area light was the one whose shadow map was max-filtered, and it
+was 11% dark from self-shadowing even as it leaked through thin occluders.
+
+Rig A median **23.94 -> 25.64 dB** (+1.70). Rig A min moves 22.85 -> 22.30 and rig B median
+28.19 -> 27.73, and that loss is not noise: it is concentrated in the views where the old leak
+was acting as a crude ambient term. Per view, rig A:
+
+```
+v001-v010  +0.97 .. +4.14 dB     (direct-light dominated)
+v011-v015  -0.43 .. -5.39 dB     (indirect-light dominated, lum_ratio 0.93-0.94)
+v016-v019  +0.06 .. +2.49 dB
+v020-v023  -0.34 .. -1.58 dB
+```
+
+The model is direct-only while the GT is a full Cycles render, so any view whose visible
+surfaces are mostly in shadow needs indirect light to match. The leak supplied a few percent of
+it by accident. Removing the leak is still the right call — it is why the gold albedo recovers
+at all (see below) — but it makes the missing indirect term the next honest gap rather than a
+hidden one.
 
 The 0.9 dB difference is the specular GT's view-dependent Fresnel rim, which a Lambertian
 model cannot reproduce. `GT_MANIFEST.json` therefore makes **`data/gt24_lambert` canonical**
@@ -315,14 +363,38 @@ GT albedo                 faces  median ata   seen px   a_obs/gt    zero-info fa
 The gold patch is *well observed* (962 view-pixels per face) yet the analytic model assigns it
 ~1/22 of the irradiance Cycles does; the pale strip gets exactly zero. Those two materials stay
 at 38% and 3% error after the prior. That is a localized shading-model deficit, not missing
-prior evidence, and it is the next lever rather than another regulariser.
+prior evidence — and it was the shadow lookup, see above. (Numbers in this block are from
+before the PCF fix.)
+
+#### Re-solve after the PCF shadow fix
+
+Same sweep, same selection rule, cache version bumped so the old normal equations cannot leak
+in. `lambda` lands on 1000 again, so the prior strength is stable across the shading change:
+
+```
+                              no prior      prior (k=1000)
+median face error             0.163         0.0230
+p90                           0.846         0.0855
+weak-190 median               0.226         0.0108     (was 0.852 / 0.017 before the fix)
+held-out relight, 6 views     22.875 dB     25.645 dB  (was 23.02 / 25.37)
+```
+
+The shadow fix did as much for the weak band as the prior did: the no-prior estimate on those
+190 faces went 0.852 -> 0.226, because most of their "collapse" was light leaking onto faces
+Cycles has in shadow. Per material, gold 0.382 -> 0.227, green 0.018 -> 0.0105, red
+0.022 -> 0.037, pale strip 0.031 -> 0.116. Gold is still the worst material at 23%, and the
+strip regressed: both sit in the region the direct-only model gets least right, so they track
+the missing indirect term, not the prior.
 
 ## Known gaps
 
-- **Localized irradiance deficit, not yet explained.** Two materials are lit far too little by
-  the analytic model: the gold patch (188 faces, well observed at ~962 view-pixels each) gets
-  ~1/22 of the Cycles irradiance, and the pale wall strip (94 faces) gets exactly zero. Both
-  survive the albedo prior at 38% / 3% face error. The prior is masking it, not fixing it.
+- **No indirect light.** The model is direct-only and the GT is a full Cycles render, so views
+  where the visible surfaces are mostly shadowed lose 0.4-5.4 dB (rig A v011-v015, v020-v023,
+  lum_ratio 0.93-0.94) while direct-dominant views gained up to 4.1 dB in the same change. A
+  cheap ambient/indirect term is the next real gap; until then the gate numbers are a floor for
+  the median and not a floor for the shadowed views.
+- **Gold patch at 23%, pale strip at 12%** after the prior, down from 38% / 3%. Both track the
+  indirect deficit above rather than a modelling error in the solve.
 - **No anti-aliasing.** Pixels are binary covered; edge pixels account for a few dB of the gap.
 - **Raw COFF has no shared vertices.** Every triangle is written with its own three vertices, so
   connectivity only exists after a geometric weld; `tsp.prune` welds at a stated tolerance and the
@@ -333,12 +405,12 @@ prior evidence, and it is the next lever rather than another regulariser.
 
 ## Next actions
 
-1. Explain the gold-patch / wall-strip irradiance deficit: dump per-face `E` per light for those
-   282 faces and compare against the isolated Cycles renders (`out/calib/`). Suspects are the
-   one-sided normal cull on faces whose winding points away from the key, and the area-panel
-   penumbra filter. This is the only remaining material-level error above 3%.
-2. Re-run the albedo sweep once that is fixed; the prior strength will need re-selecting because
-   the data term on those faces finally carries information.
+1. Add a cheap indirect term and calibrate it, in this order: a per-rig constant ambient first
+   (fit on the shadowed pixels of the isolated views), then a single-bounce irradiance cache if
+   the constant is not enough. Gate: recover the 0.4-5.4 dB lost on v011-v015 and v020-v023
+   while holding the direct-dominant views, and pull gold under 15% face error.
+2. Re-run the albedo sweep after that; `lambda` will need re-selecting again because the data
+   term on the shadowed faces changes. Do not carry 1000 over without re-measuring.
 3. Then the F1 verdict: `tsp.metrics.relight_verdict` with relight PSNR(B) vs novel-view PSNR(A),
    albedo RMSE and normal angular error against the canonical GT.
 

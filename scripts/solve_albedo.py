@@ -36,6 +36,10 @@ from tsp.raster import encode_srgb
 RIDGE = 1e-6
 WEAK_FACES = 190
 HOLDOUT_FRAC = 0.1
+# Bump whenever the shading model changes: the pooled normal equations are only
+# valid for the shadow/lighting code that produced them, and a stale cache would
+# silently mix models.
+SHADE_CACHE_VERSION = "pcf-v1"
 SWEEP = [0.0, 1e-4, 1e-3, 1e-2, 1e-1, 1.0, 1e1, 1e2, 1e3, 1e4]
 
 
@@ -63,7 +67,9 @@ def accumulate(gt: Path, rig: str, views: list[str], samples: int, mode: str, ca
     rigs = {r["name"]: r for r in json.loads((gt / "rigs.json").read_text())}
     res = (640, 480)
 
-    key = cache and cache.with_name(f"{cache.stem}_{gt.name}_{rig}_s{samples}_{mode}.npz")
+    key = cache and cache.with_name(
+        f"{cache.stem}_{SHADE_CACHE_VERSION}_{gt.name}_{rig}_s{samples}_{mode}.npz"
+    )
     if key and key.exists():
         z = np.load(key)
         ata, atb, seen, pixels = z["ata"], z["atb"], z["seen"], int(z["pixels"])
