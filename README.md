@@ -64,10 +64,10 @@ Cycles CPU, no display server). What exists and runs:
 | F0 quantitative analyzer | working | N·L correlation 0.71, fitted light within 24 deg of the key |
 | F1 GT sets: 24 views, 2 rigs | working | canonical `data/gt24_flat` (soup, spec 0, direct-only); reference `gt24_lambert` (smooth); stress `gt24` (spec 0.5) |
 | F1 CPU rasteriser (geometry pass) | working, 8 tests | 24/24 views; albedo PSNR 34.4-55.4 dB, normal error 0.5 deg median |
-| F1 shading pass (soft shadows, face normals) | working, 19 tests | ray-sampled sun shadows on `gt24_flat`: rig A 32.10 dB median (min 29.51), rig B 31.14 held out (min 29.13) |
+| F1 shading pass (soft shadows, face normals) | working, 20 tests | ray-sampled sun shadows on `gt24_flat`: rig A 32.10 dB median (min 29.51), rig B 31.14 held out (min 29.13) |
 | F1 albedo solve + low-evidence prior | working, 14 tests | on `gt24_flat`: median face error 16.3% -> 3.18%, weak-190 26.1% -> 3.28%, held-out relight 24.40 -> 32.36 dB, lambda_rel 1000 |
 | Geometric prune + coverage metrics | working, 19 tests | `tsp.prune` CLI, `scripts/analyze_coverage.py` |
-| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (63 tests) |
+| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (64 tests) |
 | Smoke harness with regression guards | working | `./scripts/smoke.sh` -> SMOKE OK, includes raster validation |
 
 Measured on the synthetic set (640x480, 64 samples, Cycles CPU):

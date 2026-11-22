@@ -81,3 +81,42 @@ def test_empty_mesh_does_not_raise():
     vis = ray_sun_visibility(np.zeros((0, 3)), np.zeros((0, 3), int), P, N, SUN, 8)
     assert vis[0] == pytest.approx(1.0)
     assert math.isfinite(vis[0])
+
+
+
+def test_shade_view_routes_the_sun_through_the_ray_path(monkeypatch):
+    # guards the regression that motivated the fix: SUN_VIS_MODE defaults to the
+    # geometric path, and shading a sun actually calls it. Asserting on the call
+    # rather than on pixels keeps the check independent of camera framing.
+    from tsp import shade
+
+    assert shade.SUN_VIS_MODE == "ray"
+    calls = []
+
+    def fake(verts, faces, P, N, light, n_samples, eps=1e-3):
+        calls.append(n_samples)
+        return np.zeros(P.shape[0])
+
+    monkeypatch.setattr(shade, "ray_sun_visibility", fake)
+
+    cam = {
+        "view": "t",
+        "location": [0.0, 0.0, 6.0],
+        "rotation_euler": [0.0, 0.0, 0.0],
+        "lens": 28.0,
+    }
+    verts = np.array(
+        [[-2, -2, 0], [2, -2, 0], [2, 2, 0], [-2, 2, 0]], float
+    )
+    faces = np.array([[0, 1, 2], [0, 2, 3]])
+    alb = np.full((2, 3), 0.6)
+    rig = {"name": "T", "lights": [{"type": "SUN", "energy": 4.0, "rotation_deg": [0, 0, 0],
+                                    "color": [1, 1, 1], "angle_deg": 6.0}]}
+
+    shade.shade_view(verts, faces, cam, rig, (32, 24), alb, 8, mode="one_sided")
+    assert calls == [8]
+
+    calls.clear()
+    monkeypatch.setattr(shade, "SUN_VIS_MODE", "pcf")
+    shade.shade_view(verts, faces, cam, rig, (32, 24), alb, 8, mode="one_sided")
+    assert calls == []
