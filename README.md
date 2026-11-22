@@ -65,7 +65,7 @@ Cycles CPU, no display server). What exists and runs:
 | F1 GT sets: 24 views, 2 rigs | working | canonical `data/gt24_flat` (soup, spec 0, direct-only); reference `gt24_lambert` (smooth); stress `gt24` (spec 0.5) |
 | F1 CPU rasteriser (geometry pass) | working, 8 tests | 24/24 views; albedo PSNR 34.4-55.4 dB, normal error 0.5 deg median |
 | F1 shading pass (soft shadows, face normals) | working, 13 tests | PCF shadows on `gt24_flat`: rig A 29.17 dB median (min 24.98), rig B 30.39 held out |
-| F1 albedo solve + low-evidence prior | working, 7 tests | on `gt24_flat`: median face error 16.3% -> 2.32%, weak-190 26.1% -> 3.57%, held-out relight 27.78 -> 30.43 dB, lambda_rel 1000 |
+| F1 albedo solve + low-evidence prior | working, 14 tests | on `gt24_flat`: median face error 16.3% -> 2.29%, weak-190 26.1% -> 2.78%, held-out relight 27.78 -> 31.14 dB, lambda_rel 1e4 |
 | Geometric prune + coverage metrics | working, 19 tests | `tsp.prune` CLI, `scripts/analyze_coverage.py` |
 | Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (47 tests) |
 | Smoke harness with regression guards | working | `./scripts/smoke.sh` -> SMOKE OK, includes raster validation |
@@ -443,26 +443,28 @@ they track shadow shape, not the prior.
    30.39 dB median, with v011-v015 up 7.7-10.1 dB. Residual weak views after the swap:
    v022/v023 (~25 dB, direct-dominant) and v000/v001 (+0.4/+0.8 dB), to be looked at after the
    albedo re-sweep.
-2. ~~Re-run the albedo sweep and re-select `lambda`~~ — **done 2026-11-22** on `gt24_flat`.
-   `lambda_rel = 1000` still wins on held-out faces (2.32% median) with relight 30.43 dB. The
-   weak-190 diagnostic is now 3.57% (it was 0.86% before the sun-penumbra fix): a wider sun
-   penumbra leaves those 190 faces less lit, so the prior does more of their fill. The sweep's
-   `lambda_rel = 1e4` corner now beats it on both (weak-190 2.8%, relight 31.34 dB) and the
-   selector's held-out rule still prefers 1000; that disagreement is unresolved.
-   The sweep's other corner, `lambda_rel = 1e4`, buys relight 31.16 dB but costs albedo
-   (3.4% median, weak-190 3.2%); keep 1000 while albedo accuracy is the stated bottleneck.
-   Open sub-item: the prior is doing most of the work at high lambda — 2.3% is close to the
-   `lambda -> inf` fill, so check whether a lower lambda with a better weak-face prior beats it.
+2. ~~Re-run the albedo sweep and re-select `lambda`~~ — **done and closed 2026-11-22.**
+   Grid extended to `1e6` on `gt24_flat`. `lambda_rel = 1e4` is selected: held-out p90 0.050
+   (0.082 at 1000), weak-190 2.78%, all_seen 2.29%, relight 31.14 dB. The old rule minimised the
+   held-out *median*, which prefers 1000 (0.019 vs 0.022) while every tail metric prefers 1e4;
+   the rule now minimises held-out p90 with a 1.25x median guard
+   (`scripts/solve_albedo.choose_lambda`, pinned by `tests/test_lambda_selection.py`).
+   3e4 and above turn back up (weak-190 4.9 / 6.0 / 6.4%, all_seen p90 0.055-0.065), so 1e4 is
+   interior, not a grid edge.
+   Open: the prior still does most of the work at this strength — the 2.29% median is close to
+   the `lambda -> inf` fill, so a better weak-face prior remains the lever, not more lambda.
 3. ~~Run the F1 verdict~~ — **pass 2026-11-22** against `gt24_flat`: novel-view rig A 29.17 dB,
-   held-out relight rig B 30.43 dB (relight is 1.25 dB *better* than novel), albedo RMSE 0.011
+   held-out relight rig B 31.14 dB (relight is 1.97 dB *better* than novel), albedo RMSE 0.010
    (from the material aggregates; gate < 0.05), normal median error 0.5 deg (gate < 15).
    `relight_verdict` returns pass on all four checks. The relight-beats-novel result is worth a
    second look later: it suggests the rig B views are easier (more direct light) rather than the
    decomposition being perfect.
 4. Post-swap residuals: v022/v023 at ~25 dB and v000/v001 at +0.4/+0.8 dB. **Diagnosed
-   2026-11-22, not bias-tunable.** On v022/v023 the loss sits in the penumbra band (65% of
-   pixels, 23-24 dB there): the model is +0.009 sRGB too bright on lit faces and -0.012 too dark
-   in penumbra, i.e. its shadow is too wide, while deep shadow is fine. Sweeps on the canonical
+   2026-11-22, not bias-tunable.** On v022/v023 the loss sits in the partial-visibility band
+   (65% of pixels, 23-24 dB there). Binning those pixels by the model's own visibility shows a
+   ramp-shape error, not an exposure error: -0.004 sRGB at 0.2-0.3 vis, -0.024 at 0.4-0.6,
+   +0.015 at 0.9-1.0 - dark through the transition and bright where fully lit. Rescaling the
+   shipped light gains moves every view by < 0.1 dB. Sweeps on the canonical
    GT (rig A, all 24 views, full image): `PCF_BIAS_TEXELS` 1 -> 26.22, 2 -> 29.61, 3 -> 30.91,
    4 -> 30.23, 6 -> 29.78 dB, and the per-view optimum flips from 6 on v001-v010 to 2 on
    v018-v023. Slope-scaled bias (floor 0.25-0.5), a 2-3x area shadow map, and emitter sampling

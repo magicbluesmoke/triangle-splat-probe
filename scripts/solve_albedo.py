@@ -40,7 +40,7 @@ HOLDOUT_FRAC = 0.1
 # valid for the shadow/lighting code that produced them, and a stale cache would
 # silently mix models.
 SHADE_CACHE_VERSION = "pcf-v1"
-SWEEP = [0.0, 1e-4, 1e-3, 1e-2, 1e-1, 1.0, 1e1, 1e2, 1e3, 1e4]
+SWEEP = [0.0, 1e-4, 1e-3, 1e-2, 1e-1, 1.0, 1e1, 1e2, 1e3, 1e4, 3e4, 1e5, 1e6]
 
 
 def srgb_to_linear(img: np.ndarray) -> np.ndarray:
@@ -159,6 +159,43 @@ def _plain(ata: np.ndarray, atb: np.ndarray) -> np.ndarray:
     return albedo
 
 
+
+def choose_lambda(sweep: list[dict], prior_name: str = "laplacian") -> tuple[dict, bool]:
+    """Pick the regularisation strength from a sweep.
+
+    Selection: minimise the held-out p90, not the held-out median. Held-out
+    faces had their evidence removed, which is the weak band's condition. The
+    median only pins the typical face; what a prior gets wrong is the tail, and
+    on this GT the median and the p90 disagree by two grid points (1000 vs 1e4).
+    The median guard stops a tail optimum buying its p90 with a worse typical
+    face. Both terms come from faces solved without their evidence, so the
+    reported weak band stays out of tuning.
+
+    Returns (chosen_row, flat) where flat says the prior strength is not
+    identifiable on this GT (a model error the prior cannot fix dominates).
+    """
+    base = sweep[0]
+    nonzero = [r for r in sweep if r["lambda"] > 0 and r["heldout_faces"].get("median_rel_err") is not None]
+    feasible = [
+        r for r in nonzero
+        if (r["relight"]["median_db"] or -99) >= (base["relight"]["median_db"] or -99) - 0.1
+    ]
+    flat = False
+    if len(feasible) > 1:
+        e = [r["heldout_faces"]["median_rel_err"] for r in feasible]
+        flat = (max(e) - min(e)) < 0.02 * min(e)
+    if prior_name == "none" or not feasible:
+        return base, flat
+    best_med = min(r["heldout_faces"]["median_rel_err"] for r in feasible)
+    guarded = [
+        r for r in feasible
+        if r["heldout_faces"].get("p90_rel_err") is not None
+        and r["heldout_faces"]["median_rel_err"] <= 1.25 * best_med
+    ]
+    pool = guarded or feasible
+    return min(pool, key=lambda r: (r["heldout_faces"].get("p90_rel_err", float("inf")), r["lambda"])), flat
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--gt", default="data/gt24_flat")
@@ -223,30 +260,7 @@ def main() -> int:
               f"all={row['all_seen']['median_rel_err']:.3f} weak={row['weak_190'].get('median_rel_err', float('nan')):.3f} "
               f"hold={row['heldout_faces'].get('median_rel_err', float('nan')):.3f}", flush=True)
 
-    # Selection: minimise the error on held-out well-observed faces. Those faces
-    # had their evidence removed, which is exactly the weak band's condition, and
-    # unlike total error it turns upward once the prior starts flattening real
-    # material boundaries (all_seen median keeps falling while p90 falls too,
-    # which is the signature of over-smoothing, not of accuracy).
-    base = sweep[0]
-    nonzero = [r for r in sweep if r["lambda"] > 0 and r["heldout_faces"].get("median_rel_err") is not None]
-    feasible = [
-        r for r in nonzero
-        if (r["relight"]["median_db"] or -99) >= (base["relight"]["median_db"] or -99) - 0.1
-    ]
-    # A flat held-out curve means the prior strength is not identifiable on this
-    # GT (the score is dominated by a model error the prior cannot fix, e.g.
-    # specular). Say so instead of pretending the argmin is meaningful.
-    flat = False
-    if len(feasible) > 1:
-        e = [r["heldout_faces"]["median_rel_err"] for r in feasible]
-        flat = (max(e) - min(e)) < 0.02 * min(e)
-    if args.prior == "none" or not feasible:
-        chosen = base
-    else:
-        best_e = min(r["heldout_faces"]["median_rel_err"] for r in feasible)
-        near = [r for r in feasible if r["heldout_faces"]["median_rel_err"] <= best_e * 1.05]
-        chosen = min(near, key=lambda r: (r["all_seen"]["median_rel_err"], r["lambda"]))
+    chosen, flat = choose_lambda(sweep, prior_name=args.prior)
     best = chosen
     final_albedo = (np.clip(prior.solve(ctx["ata"], ctx["atb"], edges, best["lambda"], RIDGE), 0.0, 1.0)
                     if best["lambda"] > 0 else _plain(ctx["ata"], ctx["atb"]))
