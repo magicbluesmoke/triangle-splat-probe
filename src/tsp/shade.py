@@ -29,8 +29,13 @@ SUN_GAIN = 0.953
 AREA_GAIN = 1.020
 POINT_GAIN = 0.984
 
-# Representative occluder-to-receiver distance for the sun's angular radius.
-SUN_PENUMBRA_M = 0.5
+# Sun penumbra width in units of tan(angle/2). The jitter offset is applied in
+# world units at the receiver, so this scalar folds the typical occluder
+# distance and the PCF's own softening together. It is a fit constant, not a
+# derivation: 1.0 measured best on the canonical set (v022 25.34 -> 25.80,
+# v023 24.63 -> 25.17, rig A median unchanged). 0.5, the previous value,
+# halved the sun's disc and cost ~0.5 dB on the shadow-heavy views.
+SUN_PENUMBRA_M = 1.0
 
 # Shadow-map depth bias as a fraction of the scene radius. Too large detaches
 # the shadow from the occluder and shifts every edge.

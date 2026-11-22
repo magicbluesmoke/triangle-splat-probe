@@ -64,8 +64,8 @@ Cycles CPU, no display server). What exists and runs:
 | F0 quantitative analyzer | working | N·L correlation 0.71, fitted light within 24 deg of the key |
 | F1 GT sets: 24 views, 2 rigs | working | canonical `data/gt24_flat` (soup, spec 0, direct-only); reference `gt24_lambert` (smooth); stress `gt24` (spec 0.5) |
 | F1 CPU rasteriser (geometry pass) | working, 8 tests | 24/24 views; albedo PSNR 34.4-55.4 dB, normal error 0.5 deg median |
-| F1 shading pass (soft shadows, face normals) | working, 13 tests | PCF shadows on `gt24_flat`: rig A 29.14 dB median (min 24.59), rig B 30.41 held out |
-| F1 albedo solve + low-evidence prior | working, 7 tests | on `gt24_flat`: median face error 16.3% -> 2.32%, weak-190 26.1% -> 0.86%, held-out relight 27.78 -> 29.99 dB, lambda_rel 1000 |
+| F1 shading pass (soft shadows, face normals) | working, 13 tests | PCF shadows on `gt24_flat`: rig A 29.17 dB median (min 24.98), rig B 30.39 held out |
+| F1 albedo solve + low-evidence prior | working, 7 tests | on `gt24_flat`: median face error 16.3% -> 2.32%, weak-190 26.1% -> 3.57%, held-out relight 27.78 -> 30.43 dB, lambda_rel 1000 |
 | Geometric prune + coverage metrics | working, 19 tests | `tsp.prune` CLI, `scripts/analyze_coverage.py` |
 | Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (47 tests) |
 | Smoke harness with regression guards | working | `./scripts/smoke.sh` -> SMOKE OK, includes raster validation |
@@ -271,7 +271,7 @@ round + 3x3 PCF, k=8                   --      --      24.84 / 22.23   27.56
 ```
 
 This table was measured against the superseded smooth GT. On the canonical `gt24_flat` the
-k=4 row is 29.14 / 30.41 dB median; the relative ordering of the rows is unchanged.
+k=4 row is 29.17 / 30.39 dB median; the relative ordering of the rows is unchanged.
 
 The isolated AREA render is the clearest evidence: **21.40 -> 30.44 dB** at unit gain, with
 lum_ratio 0.893 -> 0.986. The area light was the one whose shadow map was max-filtered, and it
@@ -314,7 +314,7 @@ carry interpolated vertex normals; `scene.npz` is an unwelded soup with one norm
 and the model has that same face-constant normal. On v014 the model scores 22.3 dB against
 `gt24_lambert` but 32.4 dB against a matched soup render, and the two GTs differ from each
 other by 23.4 dB. `GT_MANIFEST.json` therefore makes **`data/gt24_flat` canonical**: soup
-geometry, specular 0, bit-reproducible. Against it the model scores **29.14 / 30.41 dB**
+geometry, specular 0, bit-reproducible. Against it the model scores **29.17 / 30.39 dB**
 median (rig A/B) and v011-v015 gain 7.7-10.1 dB. `gt24_lambert` stays as a model-class
 reference, `data/gt24` as the specular stress set.
 
@@ -411,7 +411,7 @@ they track shadow shape, not the prior.
   `scene.npz` is an unwelded soup with one normal per face. On v014 the model scored 22.3 dB
   against that GT and 32.4 dB against a matched soup render, while the two GTs differed from
   each other by 23.4 dB. Scoring against a soup GT (`data/gt24_flat`, bit-reproducible) moved
-  rig A 25.64 -> 29.14 dB median and lifted v011-v015 by 7.7-10.1 dB: the whole band the
+  rig A 25.64 -> 29.17 dB median and lifted v011-v015 by 7.7-10.1 dB: the whole band the
   indirect item was chasing. `scripts/shadow_diagnose.py` keeps the split.
 - **The GT is direct-only but not noise-free.** `max_bounces=0` with world strength 0; a
   `bounces=2` render is 2.8x brighter (16.9 dB). Pixels with analytic direct irradiance ~0
@@ -439,18 +439,22 @@ they track shadow shape, not the prior.
    reproduced) to isolate PCF/area-shadow error, and only keep a damped cache if that leaves a
    real residual. Do not add another ambient scalar.
    Closed 2026-11-22 (diagnosis): the residual was a shading-class mismatch, not light.
-   `data/gt24_flat` (soup, specular 0) is now canonical; the model scores rig A 29.14 / rig B
-   30.41 dB median, with v011-v015 up 7.7-10.1 dB. Residual weak views after the swap:
+   `data/gt24_flat` (soup, specular 0) is now canonical; the model scores rig A 29.17 / rig B
+   30.39 dB median, with v011-v015 up 7.7-10.1 dB. Residual weak views after the swap:
    v022/v023 (~25 dB, direct-dominant) and v000/v001 (+0.4/+0.8 dB), to be looked at after the
    albedo re-sweep.
 2. ~~Re-run the albedo sweep and re-select `lambda`~~ — **done 2026-11-22** on `gt24_flat`.
-   `lambda_rel = 1000` still wins on albedo (2.32% median, weak-190 0.86%) with relight 29.99 dB.
+   `lambda_rel = 1000` still wins on held-out faces (2.32% median) with relight 30.43 dB. The
+   weak-190 diagnostic is now 3.57% (it was 0.86% before the sun-penumbra fix): a wider sun
+   penumbra leaves those 190 faces less lit, so the prior does more of their fill. The sweep's
+   `lambda_rel = 1e4` corner now beats it on both (weak-190 2.8%, relight 31.34 dB) and the
+   selector's held-out rule still prefers 1000; that disagreement is unresolved.
    The sweep's other corner, `lambda_rel = 1e4`, buys relight 31.16 dB but costs albedo
    (3.4% median, weak-190 3.2%); keep 1000 while albedo accuracy is the stated bottleneck.
    Open sub-item: the prior is doing most of the work at high lambda — 2.3% is close to the
    `lambda -> inf` fill, so check whether a lower lambda with a better weak-face prior beats it.
-3. ~~Run the F1 verdict~~ — **pass 2026-11-22** against `gt24_flat`: novel-view rig A 29.14 dB,
-   held-out relight rig B 29.99 dB (relight is 0.84 dB *better* than novel), albedo RMSE 0.010
+3. ~~Run the F1 verdict~~ — **pass 2026-11-22** against `gt24_flat`: novel-view rig A 29.17 dB,
+   held-out relight rig B 30.43 dB (relight is 1.25 dB *better* than novel), albedo RMSE 0.011
    (from the material aggregates; gate < 0.05), normal median error 0.5 deg (gate < 15).
    `relight_verdict` returns pass on all four checks. The relight-beats-novel result is worth a
    second look later: it suggests the rig B views are easier (more direct light) rather than the
@@ -463,9 +467,25 @@ they track shadow shape, not the prior.
    4 -> 30.23, 6 -> 29.78 dB, and the per-view optimum flips from 6 on v001-v010 to 2 on
    v018-v023. Slope-scaled bias (floor 0.25-0.5), a 2-3x area shadow map, and emitter sampling
    16 -> 64 all moved the weak views by < 0.2 dB. The constant stays at 4 (full-gate optimum is
-   flat within 0.4 dB and the albedo solve is fitted against it). Next suspect is the area
-   light visibility model itself, not the bias: one-sided `cos_l`, per-sample PCF at a 140 deg
-   FOV, and 16 discrete emitter samples make the penumbra profile slightly too dark.
+   flat within 0.4 dB and the albedo solve is fitted against it).
+   *Visibility lookup cleared:* `scripts/area_vis_probe.py` casts embree rays from the same
+   receivers to the same emitter samples. Ray visibility is not higher than the PCF map
+   (penumbra mean 0.362 vs 0.499), so the map is not over-occluding. The area light's
+   irradiance/one-sided `cos_l` is therefore not the error.
+   *Gain balance saturated:* a joint sun/area least-squares gain fit gives sun 0.965 (fitted on
+   `gt24_flat`, close to the shipped 0.953) and area 0.99-1.05 by channel; sweeping the shipped
+   gains moves every view by < 0.1 dB, so the model is not globally mis-exposed.
+   *AA is worth 0.8 dB:* rendering at 2x and box-downsampling lifts v022 25.73 -> 26.51 and
+   v014 35.66 -> 37.52, so part of the gap is raster aliasing that the gate does not include.
+   *Fixed, the sun's penumbra scale:* `SUN_PENUMBRA_M` was 0.5, halving Blender's sun disc
+   (`sun.angle` is a diameter). Setting it to 1.0 lifts v022 25.34 -> 25.80, v023 24.63 ->
+   25.17 and rig A min 24.59 -> 24.98 with the median flat (29.14 -> 29.17), rig B unchanged.
+   A ring of 16 sun samples fits better than a physically-shaped disk (26.25 vs 25.89 on v022),
+   which says the constant also absorbs the PCF's own softening; 1.25 pushes the weak views a
+   further 0.3 dB but costs 1.2 dB on the median, so 1.0 is the chosen point.
+   *Still open:* the residual 3-4 dB on v000/v022/v023 is penumbra-ramp shape (86% of their SSE
+   sits in the partial-visibility band), not any single constant — closing it needs the ramp
+   itself integrated properly (analytic soft shadow or per-pixel ray sampling), not another fit.
 
 ## Layout
 
