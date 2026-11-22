@@ -455,9 +455,17 @@ they track shadow shape, not the prior.
    `relight_verdict` returns pass on all four checks. The relight-beats-novel result is worth a
    second look later: it suggests the rig B views are easier (more direct light) rather than the
    decomposition being perfect.
-4. Post-swap residuals to revisit: v022/v023 at ~25 dB (direct-dominant, unchanged by the GT
-   swap) and v000/v001 at +0.4/+0.8 dB. Both are outside the F1 pass criteria but are the next
-   quality gap.
+4. Post-swap residuals: v022/v023 at ~25 dB and v000/v001 at +0.4/+0.8 dB. **Diagnosed
+   2026-11-22, not bias-tunable.** On v022/v023 the loss sits in the penumbra band (65% of
+   pixels, 23-24 dB there): the model is +0.009 sRGB too bright on lit faces and -0.012 too dark
+   in penumbra, i.e. its shadow is too wide, while deep shadow is fine. Sweeps on the canonical
+   GT (rig A, all 24 views, full image): `PCF_BIAS_TEXELS` 1 -> 26.22, 2 -> 29.61, 3 -> 30.91,
+   4 -> 30.23, 6 -> 29.78 dB, and the per-view optimum flips from 6 on v001-v010 to 2 on
+   v018-v023. Slope-scaled bias (floor 0.25-0.5), a 2-3x area shadow map, and emitter sampling
+   16 -> 64 all moved the weak views by < 0.2 dB. The constant stays at 4 (full-gate optimum is
+   flat within 0.4 dB and the albedo solve is fitted against it). Next suspect is the area
+   light visibility model itself, not the bias: one-sided `cos_l`, per-sample PCF at a 140 deg
+   FOV, and 16 discrete emitter samples make the penumbra profile slightly too dark.
 
 ## Layout
 
