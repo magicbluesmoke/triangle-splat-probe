@@ -299,24 +299,23 @@ v016-v019  +0.06 .. +2.49 dB
 v020-v023  -0.34 .. -1.58 dB
 ```
 
-The model is direct-only while the GT is a Cycles render that still carries indirect
-transport, so any view whose visible
-surfaces are mostly in shadow needs indirect light to match. The leak supplied a few percent of
-it by accident. Removing the leak is still the right call — it is why the gold albedo recovers
-at all (see below) — but it makes the missing indirect term the next honest gap rather than a
-hidden one.
+The model is direct-only while the GT is a Cycles render that is also effectively
+direct-only (a fresh `max_bounces=0` render matches it to 23-28 dB and 5-9% mean), so any view whose visible
+surfaces are mostly in shadow is where the direct model's shadow and penumbra error shows up.
+The leak supplied a few percent of brightness by accident. Removing the leak is still the right
+call — it is why the gold albedo recovers at all (see below) — but it exposes that error rather
+than hiding it.
 
 The 0.9 dB difference is the specular GT's view-dependent Fresnel rim, which a Lambertian
 model cannot reproduce. `GT_MANIFEST.json` therefore makes **`data/gt24_lambert` canonical**
 (`build_synthetic.py --no-specular`) and keeps `data/gt24` as a report-only stress set: a GT is
 only a fair target if the model could reproduce it in principle.
 
-The GT is rendered with `max_bounces = 0` and world strength 0, intended as direct-only:
-global illumination would otherwise be absorbed into the fitted albedo and the probe would
-measure the wrong thing. That intent is not achieved. Measured on `data/gt24_lambert`,
-pixels where the analytic model's direct irradiance is < 1e-6 still carry 0.006-0.022
-linear radiance, and the shortfall is what the Next actions item 1 has to close. Treat the
-GT as direct + one effective bounce, not direct-only.
+The GT is rendered with `max_bounces = 0` and world strength 0, which is effectively
+direct-only. A fresh `max_bounces=0` render of v006/v014/v015/v020 reproduces the canonical
+GT to 23-28 dB with means within 5-9%, while `max_bounces=2` is 2.8x brighter (16.9 dB).
+Pixels where the analytic model's direct irradiance is ~0 do carry 0.006-0.022 linear
+radiance; that is Cycles' direct-light sampling and denoising, not global illumination.
 
 ### Albedo solve and the low-evidence prior
 
@@ -401,18 +400,20 @@ The shadow fix did as much for the weak band as the prior did: the no-prior esti
 190 faces went 0.852 -> 0.226, because most of their "collapse" was light leaking onto faces
 Cycles has in shadow. Per material, gold 0.382 -> 0.227, green 0.018 -> 0.0105, red
 0.022 -> 0.037, pale strip 0.031 -> 0.116. Gold is still the worst material at 23%, and the
-strip regressed: both sit in the region the direct-only model gets least right, so they track
-the missing indirect term, not the prior.
+strip regressed: both sit where the direct model and Cycles disagree most on shadow edges, so
+they track shadow shape, not the prior.
 
 ## Known gaps
 
-- **No indirect light.** The model is direct-only and the GT is a full Cycles render, so views
-  where the visible surfaces are mostly shadowed lose 0.4-5.4 dB (rig A v011-v015, v020-v023,
-  lum_ratio 0.93-0.94) while direct-dominant views gained up to 4.1 dB in the same change. A
-  cheap ambient/indirect term is the next real gap; until then the gate numbers are a floor for
-  the median and not a floor for the shadowed views.
+- **The shadowed-view deficit is not missing global illumination.** The GT is direct-only:
+  model-vs-GT on v014 is 22.3 dB, model-vs-a-fresh-direct-only-render is 32.4 dB, and the GT
+  vs that same render is 23.4 dB. The GT is only 5-9% brighter than a direct-only render in
+  shadow (one full bounce is 2.8x), so a fitted single-bounce coefficient lands at ~0.1 and buys
+  at most 1.8 dB. Most of the remaining loss on v011-v015/v020-v023 is the GT's own sampling and
+  denoise difference plus direct shadow/penumbra shape, not a missing indirect term. A full
+  cache is in `src/tsp/indirect.py`.
 - **Gold patch at 23%, pale strip at 12%** after the prior, down from 38% / 3%. Both track the
-  indirect deficit above rather than a modelling error in the solve.
+  shadow-edge gap above rather than a modelling error in the solve.
 - **No anti-aliasing.** Pixels are binary covered; edge pixels account for a few dB of the gap.
 - **Raw COFF has no shared vertices.** Every triangle is written with its own three vertices, so
   connectivity only exists after a geometric weld; `tsp.prune` welds at a stated tolerance and the
@@ -423,17 +424,15 @@ the missing indirect term, not the prior.
 
 ## Next actions
 
-1. Add a cheap indirect term and calibrate it, in this order: a per-rig constant ambient first
-   (fit on the shadowed pixels of the isolated views), then a single-bounce irradiance cache if
-   the constant is not enough. Gate: recover the 0.4-5.4 dB lost on v011-v015 and v020-v023
-   while holding the direct-dominant views, and pull gold under 15% face error.
-   Status 2026-11-22: the constant family is tested and is not enough. With a view-split fit
-   (`scripts/ambient_const.py`, `out/ambient_families.json`, `out/ambient_gate_sweep.json`,
-   `out/ambient_darkfill_sweep.json`), rig A const recovers only v011-v015 (+0.45..+1.18 dB),
-   leaves v020-v023 flat or slightly down, and rig B const costs 1.4-4.4 dB on its brightest
-   views (v015-v021). Occlusion-gated and direct-threshold-gated variants trade the gains away
-   for smaller losses. The residual is spatially varying per face, which is why a global term
-   cannot hold the gate: the next step is the single-bounce cache, not another scalar.
+1. ~~Add a cheap indirect term~~ — **misdiagnosed; closed 2026-11-22.** The GT is direct-only
+   (matched `max_bounces=0` re-renders match it to 23-28 dB; `max_bounces=2` is 2.8x brighter),
+   so the shadowed-view loss is direct-model shadow/penumbra shape, not missing GI. A per-rig
+   scalar ambient recovers only v011-v015 (+0.45..+1.18 dB) and costs rig B 1.4-4.4 dB; the
+   visibility-aware one-bounce cache (`src/tsp/indirect.py`, embree) is 10x too strong raw,
+   and its fitted ~0.1 coefficient buys at most 1.8 dB (`out/indirect_gate.json`). Next: score
+   the direct model against the matched `bounces=0` renders (v006/v014/v015/v020 already
+   reproduced) to isolate PCF/area-shadow error, and only keep a damped cache if that leaves a
+   real residual. Do not add another ambient scalar.
 2. Re-run the albedo sweep after that; `lambda` will need re-selecting again because the data
    term on the shadowed faces changes. Do not carry 1000 over without re-measuring.
 3. Then the F1 verdict: `tsp.metrics.relight_verdict` with relight PSNR(B) vs novel-view PSNR(A),
@@ -447,6 +446,7 @@ src/tsp/prune.py        geometric weld, components, boundary metrics, area-weigh
 src/tsp/raster.py       CPU triangle rasteriser: projection, near clip, depth, barycentrics
 src/tsp/shade.py        Lambert + soft-shadow shading, light parsing, cube shadow maps
 src/tsp/albedo_prior.py mesh graph Laplacian prior for low-evidence albedo faces
+src/tsp/indirect.py     single-bounce indirect gather with embree pair visibility
 src/tsp/metrics.py      PSNR, SSIM, albedo RMSE, normal angular error
 src/tsp/config.py       paths from env with fallbacks
 blender/render_soup.py  F0: soup -> lit / albedo / normal / alpha-coverage renders
@@ -456,6 +456,8 @@ scripts/analyze_coverage.py  holes, silhouette parts, faceting, before/after del
 scripts/validate_raster.py   rasteriser vs Blender albedo/normal passes, per view
 scripts/shade_validate.py    shaded GT albedo vs Cycles beauty, per view and rig
 scripts/solve_albedo.py      per-face albedo solve, lambda sweep, held-out relight
+scripts/ambient_const.py     scalar/occlusion/dark-fill ambient family fit, view split
+scripts/indirect_gate.py     one-bounce cache gate with a fitted effective coefficient
 blender/render_calib.py      one light at a time, for unit calibration
 scripts/smoke.sh        end-to-end check
 tests/                  unit tests for the IO, prune and metrics
@@ -467,6 +469,8 @@ Blender 4.5.16 LTS at `$BLENDER_BIN` (default `~/.local/share/blender/blender`).
 Python venv `.venv` (3.11) with numpy, pillow, scikit-image via `uv`, plus `torch` CPU
 (`uv pip install --python .venv/bin/python torch --index-url https://download.pytorch.org/whl/cpu`).
 No ROCm: the F1 scene is 5,582 triangles, so CPU is the cheap path.
+The optional one-bounce cache needs `uv pip install --python .venv/bin/python trimesh embreex`
+(`pip install -e .[indirect]` also works); `tsp.indirect` imports it lazily.
 
 ## Run
 
@@ -480,6 +484,9 @@ No ROCm: the F1 scene is 5,582 triangles, so CPU is the cheap path.
 $BLENDER_BIN --background --python blender/render_soup.py -- \
   --npz data/external/room.npz --out out/f0_room --target "0.35,2.76,-2.06" \
   --radius 9.49 --views "40,12,12.34;150,15,12.34" --res 640x360 --samples 16 --coverage
+$BLENDER_BIN --background --python blender/check_direct_gt.py -- \
+  --views v006,v014,v015,v020 --bounces 0 --out out/b0_check   # GT is direct-only
+.venv/bin/python scripts/indirect_gate.py --rebuild              # one-bounce cache gate
 ```
 
 ## Handoff format

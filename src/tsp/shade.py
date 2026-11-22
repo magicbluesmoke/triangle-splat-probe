@@ -421,6 +421,7 @@ def shade_view(
     albedo: np.ndarray,
     n_samples: int = 16,
     mode: str = "abs",
+    indirect: np.ndarray | None = None,
 ) -> dict:
     """Evaluate one rig through the rasterised G-buffer.
 
@@ -428,6 +429,9 @@ def shade_view(
     per-light irradiance terms used by the albedo solve. `mode` selects the
     two-sided convention (see lambert_cosine). Each term also carries the
     emitter visibility it was scaled by, for ambient-term calibration.
+
+    indirect: optional (F,3) per-face irradiance from tsp.indirect, added to
+    every covered pixel of its face as a diffuse bounce.
     """
     rast = rasterize(verts, faces, cam, res)
     fid = rast["face_id"]
@@ -474,6 +478,11 @@ def shade_view(
         e = (atten * n_dot_l * vis)[:, None] * lt["color"][None, :]
         terms.append({"light": lt["kind"], "E": e, "vis": vis})
         img[mask] += (albedo[fid[mask]] / math.pi) * e
+
+    if indirect is not None:
+        e_ind = indirect[fid[mask]]
+        terms.append({"light": "INDIRECT", "E": e_ind})
+        img[mask] += (albedo[fid[mask]] / math.pi) * e_ind
 
     return {"rgb": img, "mask": mask, "face_id": fid, "terms": terms, "depth": rast["depth"]}
 
