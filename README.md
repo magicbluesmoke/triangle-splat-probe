@@ -64,10 +64,10 @@ Cycles CPU, no display server). What exists and runs:
 | F0 quantitative analyzer | working | N·L correlation 0.71, fitted light within 24 deg of the key |
 | F1 GT sets: 24 views, 2 rigs | working | canonical `data/gt24_flat` (soup, spec 0, direct-only); reference `gt24_lambert` (smooth); stress `gt24` (spec 0.5) |
 | F1 CPU rasteriser (geometry pass) | working, 8 tests | 24/24 views; albedo PSNR 34.4-55.4 dB, normal error 0.5 deg median |
-| F1 shading pass (soft shadows, face normals) | working, 13 tests | PCF shadows on `gt24_flat`: rig A 29.17 dB median (min 24.98), rig B 30.39 held out |
-| F1 albedo solve + low-evidence prior | working, 14 tests | on `gt24_flat`: median face error 16.3% -> 2.29%, weak-190 26.1% -> 2.78%, held-out relight 27.78 -> 31.14 dB, lambda_rel 1e4 |
+| F1 shading pass (soft shadows, face normals) | working, 19 tests | ray-sampled sun shadows on `gt24_flat`: rig A 32.10 dB median (min 29.51), rig B 31.14 held out (min 29.13) |
+| F1 albedo solve + low-evidence prior | working, 14 tests | on `gt24_flat`: median face error 16.3% -> 3.18%, weak-190 26.1% -> 3.28%, held-out relight 24.40 -> 32.36 dB, lambda_rel 1000 |
 | Geometric prune + coverage metrics | working, 19 tests | `tsp.prune` CLI, `scripts/analyze_coverage.py` |
-| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (47 tests) |
+| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (63 tests) |
 | Smoke harness with regression guards | working | `./scripts/smoke.sh` -> SMOKE OK, includes raster validation |
 
 Measured on the synthetic set (640x480, 64 samples, Cycles CPU):
@@ -318,6 +318,45 @@ geometry, specular 0, bit-reproducible. Against it the model scores **29.17 / 30
 median (rig A/B) and v011-v015 gain 7.7-10.1 dB. `gt24_lambert` stays as a model-class
 reference, `data/gt24` as the specular stress set.
 
+### Sun visibility: per-light isolation found the last big error
+
+The area light and the sun were scored separately against Cycles renders of the same soup with
+the other light deleted (`blender/check_direct_gt.py --only sun|area`, bounces 0):
+
+```
+term      PSNR vs its own GT render   GT mean   model mean
+sun  A         19.71 dB              0.1273     0.1071
+area A         38.20 dB              0.3213     0.3245
+```
+
+The area term was essentially exact, so the residual was entirely the sun. Two symptoms that no
+constant could explain together: on fully lit pixels the model was ~17% *bright*
+(implied albedo `GT*pi/E` 0.83 of the soup albedo), while the image mean was 16% *dark* because
+the transition band under-filled. Sweeping the shipped gain confirmed the split - dropping
+`SUN_GAIN` 0.953 -> 0.83 fixed the shadow-heavy views (v018 30.21 -> 31.37, v020 30.76 -> 31.37)
+and destroyed the sun-dominated ones (v006 28.86 -> 22.70, v011 32.36 -> 25.78):
+
+**Cause.** `visibility()` jitters the *receiver* by `SUN_PENUMBRA_M * tan(angle/2)` in world
+units, i.e. it assumes a 1 m occluder distance. Sun penumbra width is set by
+occluder-receiver distance, so that offset is wrong at every other distance, and a single scalar
+cannot satisfy both view families.
+
+**Fix.** `SUN_VIS_MODE = "ray"` samples directions across the sun's disc (16 samples on a
+sunflower cap of angular radius `angle/2`) and casts a real shadow ray for each, so the penumbra
+falls out of the geometry. Cost is negligible here (1.3-1.4 s/view against 1.3 for the map).
+
+```
+mode              v006    v011    v022    v023
+pcf (2x map)     28.86   32.36   26.25   25.60
+ray disc         33.94   34.73   36.53   36.46     (+2.4 .. +10.9 dB)
+```
+
+With the shadow shape correct, the sun gain is no longer a fudge: 0.953 -> 1.0 was worth
++0.4 dB mean and 1.0 is the physical value (`sun.energy` is irradiance in W/m^2). Full set
+(24 views, 2 rigs): **rig A 32.10 dB median, min 29.51; rig B 31.14, min 29.13** - the median
+up 2.93 dB and the worst view up 4.53 dB. `SUN_PENUMBRA_M` is now only used by the legacy
+`"pcf"` path.
+
 ### Albedo solve and the low-evidence prior
 
 `scripts/solve_albedo.py` pools every pixel of every rig A view into per-face normal
@@ -417,8 +456,10 @@ they track shadow shape, not the prior.
   `bounces=2` render is 2.8x brighter (16.9 dB). Pixels with analytic direct irradiance ~0
   still carry 0.006-0.022 linear radiance from Cycles' direct sampling and denoise, so PSNR
   against any GT flattens out in deep shadow. That is a reference-noise floor, not model error.
-- **Gold patch at 23%, pale strip at 12%** after the prior, down from 38% / 3%. Both track the
-  shadow-edge gap above rather than a modelling error in the solve.
+- **Gold material is the worst albedo term at 9.7%** after the prior and the sun fix; every other
+  material is 1.1-3.4%. It is a colour-boundary case (lifting it drags its neighbours), not a
+  strength problem: the whole sweep from 1 to 1e6 leaves it the largest residual. The pale strip
+  that used to be the second-worst is now 1.1%.
 - **No anti-aliasing.** Pixels are binary covered; edge pixels account for a few dB of the gap.
 - **Raw COFF has no shared vertices.** Every triangle is written with its own three vertices, so
   connectivity only exists after a geometric weld; `tsp.prune` welds at a stated tolerance and the
@@ -444,21 +485,22 @@ they track shadow shape, not the prior.
    v022/v023 (~25 dB, direct-dominant) and v000/v001 (+0.4/+0.8 dB), to be looked at after the
    albedo re-sweep.
 2. ~~Re-run the albedo sweep and re-select `lambda`~~ — **done and closed 2026-11-22.**
-   Grid extended to `1e6` on `gt24_flat`. `lambda_rel = 1e4` is selected: held-out p90 0.050
-   (0.082 at 1000), weak-190 2.78%, all_seen 2.29%, relight 31.14 dB. The old rule minimised the
-   held-out *median*, which prefers 1000 (0.019 vs 0.022) while every tail metric prefers 1e4;
-   the rule now minimises held-out p90 with a 1.25x median guard
-   (`scripts/solve_albedo.choose_lambda`, pinned by `tests/test_lambda_selection.py`).
-   3e4 and above turn back up (weak-190 4.9 / 6.0 / 6.4%, all_seen p90 0.055-0.065), so 1e4 is
-   interior, not a grid edge.
-   Open: the prior still does most of the work at this strength — the 2.29% median is close to
-   the `lambda -> inf` fill, so a better weak-face prior remains the lever, not more lambda.
-3. ~~Run the F1 verdict~~ — **pass 2026-11-22** against `gt24_flat`: novel-view rig A 29.17 dB,
-   held-out relight rig B 31.14 dB (relight is 1.97 dB *better* than novel), albedo RMSE 0.010
-   (from the material aggregates; gate < 0.05), normal median error 0.5 deg (gate < 15).
-   `relight_verdict` returns pass on all four checks. The relight-beats-novel result is worth a
-   second look later: it suggests the rig B views are easier (more direct light) rather than the
-   decomposition being perfect.
+   Grid extended to `1e6` on `gt24_flat`, and the rule now minimises held-out p90 with a 1.25x
+   median guard on the held-out median (`scripts/solve_albedo.choose_lambda`, pinned by
+   `tests/test_lambda_selection.py`). On the pre-fix shading that selected `1e4` (p90 0.050 vs
+   0.082 at 1000, weak-190 2.78%, relight 31.14 dB). After the sun-visibility fix the same rule
+   selects `1000` again (p90 0.051 vs 0.068 at 1e4) with weak-190 3.28% and relight 32.36 dB,
+   and the tail degrades monotonically past it (p90 0.068 at 1e4, 0.072 at 1e6). The rule did not
+   change, only the shading it is fitted against: the pre-fix optimum was absorbing shadow error.
+   Open: the prior still does most of the work at this strength — the miss on the gold material
+   (`[0.604 0.371 0.048]`, +9.7%) is now the largest single term, and it is a colour-boundary
+   problem, not a strength problem.
+3. ~~Run the F1 verdict~~ — **pass 2026-11-22, re-run after the sun fix**: novel-view rig A
+   32.10 dB (min 29.51), held-out relight rig B 32.36 dB, albedo RMSE 0.011 (from the material
+   aggregates; gate < 0.05), normal median error 0.5 deg (gate < 15). `relight_verdict` passes
+   all four checks with relight 0.26 dB *better* than novel. That asymmetry shrank from 1.97 dB
+   to 0.26 dB when the sun shadow was fixed, which is the expected direction: the earlier gap was
+   the model being wrong in rig A, not rig B being easier.
 4. Post-swap residuals: v022/v023 at ~25 dB and v000/v001 at +0.4/+0.8 dB. **Diagnosed
    2026-11-22, not bias-tunable.** On v022/v023 the loss sits in the partial-visibility band
    (65% of pixels, 23-24 dB there). Binning those pixels by the model's own visibility shows a
@@ -485,9 +527,12 @@ they track shadow shape, not the prior.
    A ring of 16 sun samples fits better than a physically-shaped disk (26.25 vs 25.89 on v022),
    which says the constant also absorbs the PCF's own softening; 1.25 pushes the weak views a
    further 0.3 dB but costs 1.2 dB on the median, so 1.0 is the chosen point.
-   *Still open:* the residual 3-4 dB on v000/v022/v023 is penumbra-ramp shape (86% of their SSE
-   sits in the partial-visibility band), not any single constant — closing it needs the ramp
-   itself integrated properly (analytic soft shadow or per-pixel ray sampling), not another fit.
+   *Closed, same day:* the ramp was integrated properly. Isolating the lights showed the area
+   term at 38.2 dB against its own Cycles render and the sun at 19.7 dB; the cause was
+   `visibility()` jittering the receiver by a fixed 1 m world offset, which cannot give a correct
+   penumbra at other occluder distances. Directions are now sampled across the sun disc with real
+   shadow rays (`SUN_VIS_MODE = "ray"`), which took v022 26.25 -> 36.53 and v023 25.60 -> 36.46
+   dB, rig A median 29.17 -> 32.10 and its worst view 24.98 -> 29.51. See the section above.
 
 ## Layout
 

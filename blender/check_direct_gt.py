@@ -37,6 +37,8 @@ def main() -> int:
     ap.add_argument("--sun-angle", type=float, default=None, help="override rig A sun angle in degrees")
     ap.add_argument("--roughness", type=float, default=None, help="override the soup material roughness")
     ap.add_argument("--area-size", type=float, default=None, help="override rig A area light size")
+    ap.add_argument("--only", default="both", choices=["both", "sun", "area"],
+                    help="render one light alone, to attribute a residual to a term")
     ap.add_argument("--out", default="out/b0_check")
     args = ap.parse_args(argv)
 
@@ -61,6 +63,11 @@ def main() -> int:
         bsdf.inputs["Roughness"].default_value = args.roughness
     if args.area_size is not None:
         bpy.data.lights["fillA"].size = args.area_size
+    if args.only != "both":
+        keep = {"sun": "sunA", "area": "fillA"}[args.only]
+        for name in ("sunA", "fillA"):
+            if name != keep:
+                bpy.data.objects.remove(bpy.data.objects[name], do_unlink=True)
     bs.setup_render((640, 480), args.samples)
 
     for view in views:
@@ -75,7 +82,8 @@ def main() -> int:
         bpy.context.scene.camera = obj
         for n in bounces:
             bpy.context.scene.cycles.max_bounces = n
-            bpy.context.scene.render.filepath = str(out / f"{view}_A_b{n}.png")
+            suffix = f"_A_{args.only}_b{n}" if args.only != "both" else f"_A_b{n}"
+            bpy.context.scene.render.filepath = str(out / f"{view}{suffix}.png")
             bpy.ops.render.render(write_still=True)
             print(f"TSP_BOUNCE_CHECK {view} b{n}", flush=True)
         bpy.data.objects.remove(obj, do_unlink=True)

@@ -25,22 +25,24 @@ from tsp.raster import camera_rays, corner_normals, rasterize
 # Fitted on the isolated per-light renders at v000 (scripts/score_calib.py),
 # one_sided convention. All three are near 1.0, i.e. the Blender light units map
 # onto the analytic model directly; the residuals are shadow-edge error.
-SUN_GAIN = 0.953
+SUN_GAIN = 1.0
 AREA_GAIN = 1.020
 POINT_GAIN = 0.984
 
-# Sun penumbra width in units of tan(angle/2). The jitter offset is applied in
-# world units at the receiver, so this scalar folds the typical occluder
-# distance and the PCF's own softening together. It is a fit constant, not a
-# derivation: 1.0 measured best on the canonical set (v022 25.34 -> 25.80,
-# v023 24.63 -> 25.17, rig A median unchanged). 0.5, the previous value,
-# halved the sun's disc and cost ~0.5 dB on the shadow-heavy views.
+# Sun penumbra width in units of tan(angle/2), used only by the legacy "pcf"
+# sun path where the receiver is jittered by a fixed world offset. SUN_VIS_MODE
+# defaults to "ray", which samples the disc direction and needs no such scalar;
+# the two constants below exist so the old path can still be compared against.
 SUN_PENUMBRA_M = 1.0
 
 # Shadow-map depth bias as a fraction of the scene radius. Too large detaches
 # the shadow from the occluder and shifts every edge.
 SUN_BIAS_FRAC = 0.005
 SUN_SHADOW_MULT = 2
+# "pcf" = shadow map with receiver jitter (fast, distance-blind); "ray" = cast
+# rays toward samples on the sun disc (correct penumbra at any occluder distance,
+# ~n_samples x the receiver count in rays).
+SUN_VIS_MODE = "ray"
 # Shadow-map bias in texels of the map's own footprint at the receiver. One
 # texel is the depth quantisation itself; 2.0 leaves room for the interpolated
 # surface differing from the rasterised triangle without punching through.
@@ -290,6 +292,68 @@ def _pcf_lit(
     return np.where(inside, lit, 1.0)
 
 
+def _sun_cone_dirs(light: dict, n: int) -> np.ndarray:
+    """Directions toward the sun disc: a polar cap of angular radius angle/2."""
+    d = -np.asarray(light["dir"], dtype=np.float64)
+    d = d / np.linalg.norm(d)
+    up = np.array([0.0, 0.0, 1.0])
+    if abs(float(d @ up)) > 0.95:
+        up = np.array([0.0, 1.0, 0.0])
+    e1 = np.cross(d, up)
+    e1 /= np.linalg.norm(e1)
+    e2 = np.cross(d, e1)
+    r = math.tan(math.radians(0.5 * float(light["angle_deg"])))
+    i = np.arange(n) + 0.5
+    rad = r * np.sqrt(i / n)
+    th = math.pi * (1.0 + 5.0 ** 0.5) * i
+    out = d[None, :] + e1[None, :] * (rad * np.cos(th))[:, None] + e2[None, :] * (
+        rad * np.sin(th)
+    )[:, None]
+    return out / np.linalg.norm(out, axis=1, keepdims=True)
+
+
+def ray_sun_visibility(
+    verts: np.ndarray,
+    faces: np.ndarray,
+    P: np.ndarray,
+    N: np.ndarray,
+    light: dict,
+    n_samples: int,
+    eps: float = 1e-3,
+) -> np.ndarray:
+    """Soft sun visibility by casting rays toward samples on the sun disc.
+
+    The shadow-map path jitters the *receiver* by a fixed world offset
+    (SUN_PENUMBRA_M * tan(angle/2)), which assumes a 1 m occluder distance; the
+    penumbra width is then wrong for every other distance and no constant fixes
+    both sun-dominated and shadow-heavy views (measured: gain 0.953 -> 0.83
+    lifts v018/v020 but costs v006/v011 3-6 dB). Sampling the disc direction
+    instead makes the penumbra emerge from the geometry, so occluder distance
+    is handled by construction.
+    """
+    import trimesh
+
+    if faces.size == 0:
+        return np.ones(P.shape[0], dtype=np.float64)
+
+    mesh = trimesh.Trimesh(vertices=verts, faces=faces, process=False)
+    inter = mesh.ray
+    dirs_to_light = _sun_cone_dirs(light, max(int(n_samples), 1))
+    lit = np.zeros(P.shape[0], dtype=np.float64)
+    for d in dirs_to_light:
+        cos = N @ d
+        active = cos > 1e-6
+        if not active.any():
+            continue
+        origins = P[active] + N[active] * eps
+        rays = np.broadcast_to(d, origins.shape)
+        _, idx, _ = inter.intersects_location(origins, rays, multiple_hits=False)
+        hit = np.zeros(int(active.sum()), dtype=bool)
+        hit[idx] = True
+        lit[active] += (~hit)
+    return lit / float(len(dirs_to_light))
+
+
 def visibility(
     verts: np.ndarray,
     faces: np.ndarray,
@@ -464,7 +528,10 @@ def shade_view(
             terms.append({"light": "AREA", "E": e, "vis": v_area})
             img[mask] += (albedo[fid[mask]] / math.pi) * e
             continue
-        vis = visibility(verts, faces, P, lt, centre, radius, res, n_samples)
+        if lt["kind"] == "SUN" and SUN_VIS_MODE == "ray":
+            vis = ray_sun_visibility(verts, faces, P, N, lt, n_samples)
+        else:
+            vis = visibility(verts, faces, P, lt, centre, radius, res, n_samples)
         if lt["kind"] == "SUN":
             L = np.broadcast_to(lt["dir"], P.shape)
             atten = np.full(P.shape[0], SUN_GAIN * lt["power"])
