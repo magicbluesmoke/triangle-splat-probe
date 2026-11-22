@@ -79,12 +79,12 @@ def analyse_view(beauty_p: Path, albedo_p: Path, normal_p: Path, key_dir=None) -
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", default="out/f0")
-    ap.add_argument("--key", default="2.2,-2.0,3.2", help="key light position in scene units")
+    ap.add_argument("--key", default=None, help="key light position; omit if unknown (real captures)")
     ap.add_argument("--out", default=None)
     args = ap.parse_args()
 
     d = Path(args.dir)
-    key = [float(x) for x in args.key.split(",")]
+    key = [float(x) for x in args.key.split(",")] if args.key else None
     views = []
     for beauty in sorted(d.glob("*_beauty.png")):
         stem = beauty.stem.removesuffix("_beauty")

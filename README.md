@@ -86,14 +86,52 @@ Three bugs the smoke run caught, now guarded by assertions in `scripts/smoke.sh`
 3. The synthetic set had a ceiling above the sun and a front wall in front of the camera, so the
    "lit" renders were unlit noise.
 
+## External assets (authors' Triangle Splatting exports)
+
+Public Google Drive folder: `https://drive.google.com/drive/folders/1_TMXEFTdEACpHHvsmc5UeZMM-cMgJ3xW`
+(`Triangle_game_engine`). The folder listing is JS-only, so the file IDs were read out of the page's
+embedded `_DRIVE_ivd` blob; no login is needed, only gdown for the large-file confirm token.
+
+| File | Drive ID | Size | sha256 | Triangles |
+|---|---|---|---|---|
+| room.off | `1aYnt1fzLa_A0VCVUMj-7MB2hO50v9U5e` | 193.6 MB | `ad5ee2af13e45ff4a2e42dc51ac5b213bcf965cc9ccbc650be64da438414ec92` | 973,048 |
+| garden.off | `1k5jySTQQ9iLnVhDieNqI-Z_Tqun550bY` | 328.1 MB | `ca0e03c02a2caefb8b567460ca654634fb6708161e0d73a835887ce3a82f4c3e` | 1,649,086 |
+
+Direct download: `https://drive.google.com/uc?export=download&id=<ID>` (gdown handles the confirm
+redirect). Both are `COFF` with per-face RGBA and counts on the header line.
+
+```bash
+.venv/bin/gdown 1aYnt1fzLa_A0VCVUMj-7MB2hO50v9U5e -O data/external/room.off
+.venv/bin/python -m tsp.off_io convert data/external/room.off data/external/room.npz
+.venv/bin/python -m tsp.off_io convert data/external/garden.off data/external/garden.npz
+```
+
+### First real-data F0 result (Room, 973k triangles, opaque, two lights)
+
+Framed from the 2-98th percentile of the vertices: the raw AABB is 153 units wide but the room is
+only ~19 units across, i.e. the export carries long-range floaters that alone would mis-frame any
+naive camera fit.
+
+```
+robust centre [0.35, 2.76, -2.06]  radius 9.49   (AABB spans -64..89)
+shade_gain      1.06 / 0.79       (luminance variation present)
+N·L correlation 0.25 / 0.33       (weak: the exported per-face colour already carries the capture lighting)
+surface         recognisable room, visibly faceted, holey at boundaries, floaters at the frame edge
+```
+
+Verdict so far: the raw COFF is **not** game-ready opaque geometry, which is exactly what the
+Triangle Splatting+ paper reports. Their remedy is a `train_game_engine.py` pass that prunes
+low-opacity triangles and adds an opacity loss — opacity does not survive the COFF export, so the
+next step here is geometric pruning (small-area triangles, disconnected components) and comparison
+against the published reference renders.
+
 ## Known gaps
 
 - **No differentiable rasteriser yet.** That is the second half of F1: fit per-triangle
   albedo/roughness against rig A, then evaluate under rig B. ~400 lines of plain PyTorch
   (project, SDF window, depth sort, composite) because no CUDA path exists on this GPU.
-- **Real COFF not downloaded.** The authors publish Garden/Room `.off` behind a Google Drive
-  folder that requires a browser session; download manually into `data/external/` and run
-  `python -m tsp.off_io convert <file>.off data/external/<name>.npz`.
+- **Raw COFF is fragmented and needs pruning** before it is fair to judge shading quality;
+  opacity is lost in the export, so pruning must be geometric.
 - **No frame timing.** Cycles is not an engine: F0 answers "does it read as a surface", not
   "what does it cost in ms". Frame budget needs the later Godot/Vulkan pass.
 

@@ -119,10 +119,25 @@ def add_light(name, kind, location, energy, size=2.0, color=(1, 1, 1), target=(0
     return obj
 
 
-def set_rig(key_energy=120.0, fill_energy=40.0):
-    """Deterministic two-light rig. Same rig for every viewpoint, so lighting is not a variable."""
-    add_light("key", "AREA", (2.2, -2.0, 3.2), key_energy, size=2.5, target=(0, 0, 0))
-    add_light("fill", "AREA", (-2.6, 1.4, 1.6), fill_energy, size=3.0, color=(0.85, 0.9, 1.0))
+def set_rig(key_energy=120.0, fill_energy=40.0, center=(0, 0, 0), radius=1.0):
+    """Two-light rig positioned and powered relative to the scene scale.
+
+    Energy scales with radius^2 so inverse-square falloff does not turn a 150-unit capture
+    into a black frame; positions scale with the bounding radius for the same reason.
+    """
+    k = max(radius, 1e-6) / 1.35
+    e2 = k * k
+    c = Vector(center)
+    key_dir = Vector((0.6, -0.55, 0.85)).normalized()
+    fill_dir = Vector((-0.7, 0.4, 0.45)).normalized()
+    add_light(
+        "key", "AREA", c + key_dir * radius * 1.9, key_energy * e2,
+        size=radius * 0.9, target=tuple(c),
+    )
+    add_light(
+        "fill", "AREA", c + fill_dir * radius * 1.9, fill_energy * e2,
+        size=radius * 1.1, color=(0.85, 0.9, 1.0), target=tuple(c),
+    )
 
 
 def add_camera(az_deg, el_deg, dist, target=(0, 0, 0)):
@@ -192,6 +207,11 @@ def main() -> int:
     ap.add_argument("--flat-samples", type=int, default=8)
     ap.add_argument("--target", default="0,0,0")
     ap.add_argument("--name", default=None)
+    ap.add_argument(
+        "--fit",
+        action="store_true",
+        help="frame from the soup bounding box: views are (az, el, distance-in-bbox-radii)",
+    )
     args = ap.parse_args(argv)
 
     W, H = (int(x) for x in args.res.lower().split("x"))
@@ -200,13 +220,27 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
 
     soup = load_npz(args.npz)
+    if args.fit:
+        lo, hi = soup.verts.min(axis=0), soup.verts.max(axis=0)
+        target = tuple(((lo + hi) / 2.0).tolist())
+        radius = float(np.linalg.norm(hi - lo) / 2.0)
+        # robust framing: raw triangular splats carry stray floaters that inflate the AABB
+        p2, p98 = np.percentile(soup.verts, [2, 98], axis=0)
+        target = tuple(((p2 + p98) / 2.0).tolist())
+        radius = float(np.linalg.norm(p98 - p2) / 2.0)
+        print(
+            f"TSP_FIT aabb {lo.round(2).tolist()} .. {hi.round(2).tolist()} | "
+            f"robust centre {np.round(target, 2).tolist()} radius {radius:.2f}"
+        )
+    else:
+        radius = 1.0
     bpy.ops.wm.read_factory_settings(use_empty=True)
     obj = build_mesh(soup)
     shaded = make_material("shaded")
     obj.data.materials.append(shaded)
 
     make_world()
-    set_rig()
+    set_rig(center=target, radius=radius)
     setup_render((W, H), args.samples)
 
     stats = {"npz": str(args.npz), "tris": int(len(soup.faces)), "views": [], "warnings": []}
@@ -217,6 +251,8 @@ def main() -> int:
 
     for i, (az, el, dist) in enumerate(parse_views(args.views)):
         name = f"{args.name or Path(args.npz).stem}_v{i:02d}"
+        if args.fit:
+            dist = dist * radius
         cam = add_camera(az, el, dist, target)
         cam.data.clip_end = max(100.0, dist * 100)
         beauty = out / f"{name}_beauty.png"
