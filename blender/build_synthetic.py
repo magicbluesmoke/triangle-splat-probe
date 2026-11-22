@@ -201,7 +201,9 @@ def setup_render(res, samples):
     sc.cycles.samples = samples
     sc.cycles.use_adaptive_sampling = True
     sc.cycles.use_denoising = True
-    sc.cycles.max_bounces = 4
+    # direct light only: the F1 probe evaluates an analytic direct model, so
+    # global illumination would be absorbed into the fitted albedo
+    sc.cycles.max_bounces = 0
     sc.render.resolution_x, sc.render.resolution_y = res
     sc.render.resolution_percentage = 100
     sc.render.film_transparent = False
@@ -414,7 +416,7 @@ def main() -> int:
     (out / "rigs.json").write_text(json.dumps(rigs, indent=2))
 
     snap = snapshot_materials()
-    ambience = 0.12
+    ambience = 0.0
 
     setup_render((W, H), args.samples)
     cameras = []

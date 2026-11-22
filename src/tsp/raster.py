@@ -191,6 +191,30 @@ def face_normals(verts: np.ndarray, faces: np.ndarray) -> np.ndarray:
     return (n / np.maximum(norm, 1e-12)).astype(np.float32)
 
 
+def corner_normals(verts: np.ndarray, faces: np.ndarray, crease_deg: float = 40.0) -> np.ndarray:
+    """Per-corner shading normals matching Blender's smooth/flat split.
+
+    The soup writes every face with its own three vertices, so positions are
+    welded first; normals are area-weighted and only averaged across a shared
+    position when the faces are within `crease_deg` of each other.
+    """
+    raw = np.cross(verts[faces[:, 1]] - verts[faces[:, 0]], verts[faces[:, 2]] - verts[faces[:, 0]])
+    unit = raw / np.maximum(np.linalg.norm(raw, axis=1, keepdims=True), 1e-12)
+
+    key = np.round(verts, 5)
+    _, inv = np.unique(key, axis=0, return_inverse=True)
+    acc = np.zeros((inv.max() + 1, 3), dtype=np.float64)
+    np.add.at(acc, inv[faces].ravel(), np.repeat(raw, 3, axis=0))
+    vn = acc / np.maximum(np.linalg.norm(acc, axis=1, keepdims=True), 1e-12)
+
+    corner = vn[inv[faces]]  # (F,3,3)
+    cos_t = np.cos(np.radians(crease_deg))
+    for i in range(3):
+        bad = np.einsum("fj,fj->f", unit, corner[:, i, :]) < cos_t
+        corner[bad, i, :] = unit[bad]
+    return corner
+
+
 def normals_at(vert_n: np.ndarray, faces: np.ndarray, rast: dict) -> np.ndarray:
     """Per-pixel interpolated shading normal, flipped toward the camera."""
     fid = rast["face_id"]

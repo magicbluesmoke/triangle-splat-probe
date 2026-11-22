@@ -62,10 +62,11 @@ Cycles CPU, no display server). What exists and runs:
 | COFF/OFF -> npz handoff + OBJ export | working, tested | `tsp.off_io selftest`, 800 verts / 400 faces round-trip |
 | F0 lit soup render (beauty/albedo/normal) | working | 2 views rendered, quantitative report generated |
 | F0 quantitative analyzer | working | N·L correlation 0.71, fitted light within 24 deg of the key |
-| F1 GT set: 24 views, 2 rigs, soup geometry | working | `data/gt24` (96 renders, 5.6 min Cycles CPU); `psnr(A,B)=10.33 dB`, `psnr(A,albedo)=13.39 dB` |
-| F1 CPU rasteriser (geometry pass) | working, 8 new tests | 24/24 views; albedo PSNR 34.4-55.4 dB, normal error 0.5 deg median |
+| F1 GT set: 24 views, 2 rigs, soup geometry | working | `data/gt24` (96 renders, direct-only Cycles); `psnr(A,B)=9.32 dB` |
+| F1 CPU rasteriser (geometry pass) | working, 8 tests | 24/24 views; albedo PSNR 34.4-55.4 dB, normal error 0.5 deg median |
+| F1 shading pass (soft shadows, smooth normals) | WIP, 7 tests | rig A 15.5 dB / rig B 17.4 dB median vs Cycles; exposure ratio 1.01-1.13 |
 | Geometric prune + coverage metrics | working, 19 tests | `tsp.prune` CLI, `scripts/analyze_coverage.py` |
-| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (27 tests) |
+| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (34 tests) |
 | Smoke harness with regression guards | working | `./scripts/smoke.sh` -> SMOKE OK, includes raster validation |
 
 Measured on the synthetic set (640x480, 64 samples, Cycles CPU):
@@ -192,12 +193,48 @@ And one defect in the ground truth itself: with `ROOM` 3.6 and `--dist 2.6`, cam
 were flat-wall images that matched trivially. `ROOM` is now 5.2, and `build_synthetic.py`
 raises if a camera leaves the set, so this cannot recur silently.
 
+### Shading pass: measured against Cycles
+
+`src/tsp/shade.py` evaluates Lambert radiance from `rigs.json` with soft shadows:
+one depth map for the sun (perspective from 40 scene radii, 6 deg penumbra) and an
+area-panel jitter, six cube maps for the point light, 16 light samples. Smooth
+vertex normals come from a position weld with a 40 deg crease split, so spheres
+and tori shade smoothly while cube edges stay hard.
+
+Per-light unit calibration used isolated Cycles renders (`blender/render_calib.py`,
+`out/calib/`), which is the only way to separate the sun from the fill:
+
+```
+area   k=0.88  PSNR 24.6 dB
+sun A  k=0.78  PSNR 19.1 dB
+point  k=1.86  PSNR 27.5 dB
+sun B  k=0.34  PSNR 27.8 dB
+```
+
+Two-light composites (GT albedo in, 24 views):
+
+```
+rig A  median 15.5 dB  min 9.4 dB   exposure ratio 1.13
+rig B  median 17.4 dB  min 13.5 dB  exposure ratio 1.01
+```
+
+Per-material means match within 1-3% on the front views (wall 0.555 pred vs 0.549 GT),
+so exposure and albedo are right; the error is in the **shadow boundary placement**
+and in views 12-19, where the camera looks at outside-facing walls and the model
+over-lights them by up to 1.8x. The two-sided shading convention is the open
+question: `|N.L|` beats a viewer-facing normal on the closed-box views but not on
+the back views. Resolve that before trusting any albedo fitted through this pass.
+
+The GT is now rendered with `max_bounces = 0` and world strength 0: global
+illumination would otherwise be absorbed into the fitted albedo and the probe would
+measure the wrong thing.
+
 ## Known gaps
 
-- **Shading is not wired yet.** The rasteriser returns visibility, depth and barycentrics; the
-  Lambert/GGX composite, soft-shadow sampling (sun 6 deg, area 2.0 m, point radius 0.25) and the
-  rig-A albedo solve are the next step, then rig-B evaluation. The geometry pass is the
-  instrument; nothing has been fitted through it yet.
+- **Shading convention unresolved.** Direct Lambert with soft shadows is in place, but the
+  two-sided normal convention and the area-panel shadow shape still cost 3-9 dB against Cycles.
+  Fix that before fitting albedo, or the albedo will absorb the error.
+- **No anti-aliasing.** Pixels are binary covered; edge pixels account for a few dB of the gap.
 - **Raw COFF has no shared vertices.** Every triangle is written with its own three vertices, so
   connectivity only exists after a geometric weld; `tsp.prune` welds at a stated tolerance and the
   pruning result is insensitive to it at the area levels used here. Opacity is lost in the export,
@@ -207,8 +244,8 @@ raises if a camera leaves the set, so this cannot recur silently.
 
 ## Next actions
 
-1. Shade the rasterised G-buffer: per-face albedo x soft-shadowed N.L per rig, calibrated
-   against `gt24/gt/*_A.png`.
+1. Settle the two-sided shading convention against the isolated per-light renders, then
+   re-check rig A/B PSNR (target > 22 dB before fitting).
 2. Solve per-face albedo under rig A (diffuse-only closed form first; add GGX only if albedo
    RMSE misses 0.05), then run rig B through `tsp.metrics.relight_verdict`.
 
@@ -218,6 +255,7 @@ raises if a camera leaves the set, so this cannot recur silently.
 src/tsp/off_io.py       COFF/OFF reader, npz handoff, OBJ export, stats
 src/tsp/prune.py        geometric weld, components, boundary metrics, area-weighted pruning
 src/tsp/raster.py       CPU triangle rasteriser: projection, near clip, depth, barycentrics
+src/tsp/shade.py        Lambert + soft-shadow shading, light parsing, cube shadow maps
 src/tsp/metrics.py      PSNR, SSIM, albedo RMSE, normal angular error
 src/tsp/config.py       paths from env with fallbacks
 blender/render_soup.py  F0: soup -> lit / albedo / normal / alpha-coverage renders
@@ -225,6 +263,8 @@ blender/build_synthetic.py  F1: ground-truth scene, rigs, views
 scripts/analyze_f0.py   F0 shading report
 scripts/analyze_coverage.py  holes, silhouette parts, faceting, before/after deltas
 scripts/validate_raster.py   rasteriser vs Blender albedo/normal passes, per view
+scripts/shade_validate.py    shaded GT albedo vs Cycles beauty, per view and rig
+blender/render_calib.py      one light at a time, for unit calibration
 scripts/smoke.sh        end-to-end check
 tests/                  unit tests for the IO, prune and metrics
 ```
