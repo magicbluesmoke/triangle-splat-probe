@@ -405,6 +405,14 @@ they track shadow shape, not the prior.
 
 ## Known gaps
 
+- **The canonical GT has smooth shading the probe cannot express.** `data/gt24_lambert` was
+  rendered from the procedural room, so sphere/cylinder/cone carry interpolated vertex normals;
+  `scene.npz` is an unwelded soup with one normal per face. Re-rendering the soup reproduces the
+  canonical GT to only 23-26 dB, while a fresh soup render at specular 0 (`data/gt24_soup`) is
+  pixel-identical to itself across runs. Scoring the same model against that soup GT moves rig A
+  median 25.64 -> 29.14 dB and lifts v011-v015 by 7.7-10.1 dB, which is the whole band the
+  indirect item was chasing. `scripts/shadow_diagnose.py` records the split: on v014 the model is
+  22.3 dB against the canonical GT but 32.4 dB against a matched direct-only render.
 - **The shadowed-view deficit is not missing global illumination.** The GT is direct-only:
   model-vs-GT on v014 is 22.3 dB, model-vs-a-fresh-direct-only-render is 32.4 dB, and the GT
   vs that same render is 23.4 dB. The GT is only 5-9% brighter than a direct-only render in
@@ -433,6 +441,13 @@ they track shadow shape, not the prior.
    the direct model against the matched `bounces=0` renders (v006/v014/v015/v020 already
    reproduced) to isolate PCF/area-shadow error, and only keep a damped cache if that leaves a
    real residual. Do not add another ambient scalar.
+   Status 2026-11-22 (diagnosis): the residual is a shading-class mismatch, not light. The
+   canonical GT is smooth-shaded, the model is face-constant; against a soup GT rendered with
+   the same pipeline (`data/gt24_soup`: `build_synthetic.py --soup ... --no-specular`) the
+   model scores rig A 29.14 / rig B 30.41 dB median, with v011-v015 up 7.7-10.1 dB. Remaining
+   weak views after the swap: v022/v023 (~25 dB, direct-dominant) and v000/v001 (+0.4/+0.8 dB).
+   Decision pending: adopt the soup GT as canonical and re-baseline every gate, or keep the
+   smooth GT and add interpolated normals to the model.
 2. Re-run the albedo sweep after that; `lambda` will need re-selecting again because the data
    term on the shadowed faces changes. Do not carry 1000 over without re-measuring.
 3. Then the F1 verdict: `tsp.metrics.relight_verdict` with relight PSNR(B) vs novel-view PSNR(A),

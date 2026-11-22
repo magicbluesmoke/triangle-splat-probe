@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -32,6 +33,10 @@ def main() -> int:
     ap.add_argument("--views", default="v006,v014,v015,v020")
     ap.add_argument("--bounces", default="0")
     ap.add_argument("--samples", type=int, default=64)
+    ap.add_argument("--specular", type=float, default=0.0)
+    ap.add_argument("--sun-angle", type=float, default=None, help="override rig A sun angle in degrees")
+    ap.add_argument("--roughness", type=float, default=None, help="override the soup material roughness")
+    ap.add_argument("--area-size", type=float, default=None, help="override rig A area light size")
     ap.add_argument("--out", default="out/b0_check")
     args = ap.parse_args(argv)
 
@@ -42,13 +47,20 @@ def main() -> int:
     cams = {c["view"]: c for c in json.loads((ROOT / "data/gt24_lambert/cameras.json").read_text())}
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    bs.SPECULAR_IOR = 0.0
+    bs.SPECULAR_IOR = args.specular
     bs.build_from_soup(ROOT / "data/gt24_lambert/scene.npz")
     world = bpy.data.worlds.new("W")
     world.use_nodes = True
     world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.0
     bpy.context.scene.world = world
     bs.rig_a()
+    if args.sun_angle is not None:
+        bpy.data.lights["sunA"].angle = math.radians(args.sun_angle)
+    if args.roughness is not None:
+        bsdf = bpy.data.materials["soup_shaded"].node_tree.nodes.get("Principled BSDF")
+        bsdf.inputs["Roughness"].default_value = args.roughness
+    if args.area_size is not None:
+        bpy.data.lights["fillA"].size = args.area_size
     bs.setup_render((640, 480), args.samples)
 
     for view in views:
