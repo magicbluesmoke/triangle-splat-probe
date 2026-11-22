@@ -23,7 +23,7 @@ from tsp.shade import gt_albedo_from_soup, shade_view
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--gt", default="data/gt24")
+    ap.add_argument("--gt", default="data/gt24_flat")
     ap.add_argument("--out", default="out/shade_validate.json")
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--samples", type=int, default=4)

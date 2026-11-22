@@ -1,22 +1,36 @@
 {
-  "canonical": "gt24_lambert",
+  "canonical": "gt24_flat",
   "decided": "2026-11-22",
-  "rule": "A GT set is canonical only if the shading model can reproduce it in principle. The F1 model is direct-only Lambert, so a GT rendered with a Principled specular lobe is not a target: its view-dependent Fresnel rim is unfittable, and every dB lost to it is spent on a model-class question F1 does not ask.",
+  "supersedes": "gt24_lambert",
+  "rule": "A GT set is canonical only if it shares both geometry and shading class with the model. The F1 model is direct-only Lambert with one constant normal per face, so a GT rendered from the procedural room (smooth, interpolated vertex normals on sphere/cylinder/cone) is not a target: the model cannot express that shading class, and every dB lost to it is spent on a question F1 does not ask. The canonical GT is therefore rendered from the same unwelded triangle soup the probe consumes.",
   "sets": {
-    "gt24_lambert": {
+    "gt24_flat": {
       "role": "canonical",
-      "render": "build_synthetic.py --no-specular (Principled specular 0)",
+      "render": "build_synthetic.py --soup data/gt24_flat/scene.npz --no-specular (Principled specular 0, face-constant normals)",
       "use": "all gates: shading PSNR, albedo error, relight PSNR, prior selection"
+    },
+    "gt24_lambert": {
+      "role": "reference",
+      "render": "build_synthetic.py --no-specular from the procedural room (smooth normals)",
+      "use": "model-class reference only; quantify the cost of face-constant normals, never a gate"
     },
     "gt24": {
       "role": "stress",
-      "render": "build_synthetic.py default (Principled specular 0.5)",
+      "render": "build_synthetic.py default (Principled specular 0.5, soup geometry)",
       "use": "report only, never a gate; revisit if a specular term is added to shade.py"
     }
   },
   "evidence": {
-    "shading_gate_rig_a_median_db": {"gt24_lambert": 23.94, "gt24": 24.8},
-    "albedo_median_rel_err_no_prior": {"gt24_lambert": 0.163, "gt24": 0.465},
-    "note": "the albedo gap is the decisive one: under the specular GT the quantity being solved for is not identifiable, so its error is a property of the GT, not of the solve."
+    "shading_gate_median_db": {
+      "gt24_flat": {"rig_a": 29.14, "rig_b": 30.41},
+      "gt24_lambert": {"rig_a": 25.64, "rig_b": 27.73}
+    },
+    "per_view_band_v011_v015_db_gain": [7.73, 8.59, 9.61, 10.08, 9.16],
+    "matched_render_psnr_db": {
+      "model_vs_gt24_flat_v014": 32.38,
+      "model_vs_gt24_lambert_v014": 22.3,
+      "gt24_flat_vs_gt24_lambert_v014": 23.4
+    },
+    "note": "gt24_flat is bit-reproducible: two independent renders of v014_A are pixel-identical. The canonical swap removes 7.7-10.1 dB of apparent loss on the v011-v015 band with no model change."
   }
 }

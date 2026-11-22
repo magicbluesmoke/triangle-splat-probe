@@ -161,7 +161,7 @@ def _plain(ata: np.ndarray, atb: np.ndarray) -> np.ndarray:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--gt", default="data/gt24_lambert")
+    ap.add_argument("--gt", default="data/gt24_flat")
     ap.add_argument("--rig", default="A")
     ap.add_argument("--samples", type=int, default=16)
     ap.add_argument("--mode", default="one_sided")

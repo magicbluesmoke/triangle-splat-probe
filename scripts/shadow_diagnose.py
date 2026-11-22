@@ -24,7 +24,7 @@ from tsp.off_io import load_npz
 from tsp.raster import encode_srgb
 from tsp.shade import gt_albedo_from_soup, shade_view
 
-GT = Path("data/gt24_lambert")
+GT = Path("data/gt24_flat")
 B0 = Path("out/b0_check")
 
 

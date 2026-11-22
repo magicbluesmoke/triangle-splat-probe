@@ -2,7 +2,7 @@
 
 The probe's premise is that the canonical GT is effectively direct-only. This
 script tests it directly: rebuild the same soup scene and rig A, render at
-max_bounces=0 (and optionally 2), and compare with data/gt24_lambert/gt. A GT
+max_bounces=0 (and optionally 2), and compare with data/gt24_flat/gt. A GT
 that matches bounces=0 but not bounces=2 has no global illumination to recover.
 
 Run:
@@ -44,11 +44,11 @@ def main() -> int:
     bounces = [int(b) for b in args.bounces.split(",")]
     out = ROOT / args.out
     out.mkdir(parents=True, exist_ok=True)
-    cams = {c["view"]: c for c in json.loads((ROOT / "data/gt24_lambert/cameras.json").read_text())}
+    cams = {c["view"]: c for c in json.loads((ROOT / "data/gt24_flat/cameras.json").read_text())}
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bs.SPECULAR_IOR = args.specular
-    bs.build_from_soup(ROOT / "data/gt24_lambert/scene.npz")
+    bs.build_from_soup(ROOT / "data/gt24_flat/scene.npz")
     world = bpy.data.worlds.new("W")
     world.use_nodes = True
     world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.0

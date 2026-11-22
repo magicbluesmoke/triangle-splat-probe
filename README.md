@@ -62,9 +62,9 @@ Cycles CPU, no display server). What exists and runs:
 | COFF/OFF -> npz handoff + OBJ export | working, tested | `tsp.off_io selftest`, 800 verts / 400 faces round-trip |
 | F0 lit soup render (beauty/albedo/normal) | working | 2 views rendered, quantitative report generated |
 | F0 quantitative analyzer | working | N·L correlation 0.71, fitted light within 24 deg of the key |
-| F1 GT set: 24 views, 2 rigs, soup geometry | working | `data/gt24` (96 renders, direct-only Cycles); `psnr(A,B)=9.32 dB` |
+| F1 GT sets: 24 views, 2 rigs | working | canonical `data/gt24_flat` (soup, spec 0, direct-only); reference `gt24_lambert` (smooth); stress `gt24` (spec 0.5) |
 | F1 CPU rasteriser (geometry pass) | working, 8 tests | 24/24 views; albedo PSNR 34.4-55.4 dB, normal error 0.5 deg median |
-| F1 shading pass (soft shadows, smooth normals) | working, 13 tests | PCF shadows: rig A 25.64 dB median (min 22.30) on the canonical GT, rig B 27.73 held out |
+| F1 shading pass (soft shadows, face normals) | working, 13 tests | PCF shadows on `gt24_flat`: rig A 29.14 dB median (min 24.59), rig B 30.41 held out |
 | F1 albedo solve + low-evidence prior | working, 7 tests | median face error 16.3% -> 2.3%, weak-190 22.6% -> 1.1%, held-out relight 22.88 -> 25.65 dB |
 | Geometric prune + coverage metrics | working, 19 tests | `tsp.prune` CLI, `scripts/analyze_coverage.py` |
 | Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (47 tests) |
@@ -270,6 +270,9 @@ round + 3x3 PCF, k=6                  18.98   30.42    25.25 / 22.28   27.64
 round + 3x3 PCF, k=8                   --      --      24.84 / 22.23   27.56
 ```
 
+This table was measured against the superseded smooth GT. On the canonical `gt24_flat` the
+k=4 row is 29.14 / 30.41 dB median; the relative ordering of the rows is unchanged.
+
 The isolated AREA render is the clearest evidence: **21.40 -> 30.44 dB** at unit gain, with
 lum_ratio 0.893 -> 0.986. The area light was the one whose shadow map was max-filtered, and it
 was 11% dark from self-shadowing even as it leaked through thin occluders.
@@ -299,23 +302,21 @@ v016-v019  +0.06 .. +2.49 dB
 v020-v023  -0.34 .. -1.58 dB
 ```
 
-The model is direct-only while the GT is a Cycles render that is also effectively
-direct-only (a fresh `max_bounces=0` render matches it to 23-28 dB and 5-9% mean), so any view whose visible
-surfaces are mostly in shadow is where the direct model's shadow and penumbra error shows up.
-The leak supplied a few percent of brightness by accident. Removing the leak is still the right
-call — it is why the gold albedo recovers at all (see below) — but it exposes that error rather
-than hiding it.
+The GT is rendered with `max_bounces = 0` and world strength 0, so it is direct-only. A fresh
+`bounces=0` render of the same soup and specular level is bit-identical; `bounces=2` is 2.8x
+brighter (16.9 dB), so there is no global illumination to recover. Pixels where the analytic
+model's direct irradiance is ~0 still carry 0.006-0.022 linear radiance; that is Cycles'
+direct-light sampling and denoise.
 
-The 0.9 dB difference is the specular GT's view-dependent Fresnel rim, which a Lambertian
-model cannot reproduce. `GT_MANIFEST.json` therefore makes **`data/gt24_lambert` canonical**
-(`build_synthetic.py --no-specular`) and keeps `data/gt24` as a report-only stress set: a GT is
-only a fair target if the model could reproduce it in principle.
-
-The GT is rendered with `max_bounces = 0` and world strength 0, which is effectively
-direct-only. A fresh `max_bounces=0` render of v006/v014/v015/v020 reproduces the canonical
-GT to 23-28 dB with means within 5-9%, while `max_bounces=2` is 2.8x brighter (16.9 dB).
-Pixels where the analytic model's direct irradiance is ~0 do carry 0.006-0.022 linear
-radiance; that is Cycles' direct-light sampling and denoising, not global illumination.
+The per-view pattern is a shading-class mismatch, not light. The original canonical set
+(`gt24_lambert`) was rendered from the procedural room, where the sphere, cylinder and cone
+carry interpolated vertex normals; `scene.npz` is an unwelded soup with one normal per face,
+and the model has that same face-constant normal. On v014 the model scores 22.3 dB against
+`gt24_lambert` but 32.4 dB against a matched soup render, and the two GTs differ from each
+other by 23.4 dB. `GT_MANIFEST.json` therefore makes **`data/gt24_flat` canonical**: soup
+geometry, specular 0, bit-reproducible. Against it the model scores **29.14 / 30.41 dB**
+median (rig A/B) and v011-v015 gain 7.7-10.1 dB. `gt24_lambert` stays as a model-class
+reference, `data/gt24` as the specular stress set.
 
 ### Albedo solve and the low-evidence prior
 
@@ -405,21 +406,17 @@ they track shadow shape, not the prior.
 
 ## Known gaps
 
-- **The canonical GT has smooth shading the probe cannot express.** `data/gt24_lambert` was
-  rendered from the procedural room, so sphere/cylinder/cone carry interpolated vertex normals;
-  `scene.npz` is an unwelded soup with one normal per face. Re-rendering the soup reproduces the
-  canonical GT to only 23-26 dB, while a fresh soup render at specular 0 (`data/gt24_soup`) is
-  pixel-identical to itself across runs. Scoring the same model against that soup GT moves rig A
-  median 25.64 -> 29.14 dB and lifts v011-v015 by 7.7-10.1 dB, which is the whole band the
-  indirect item was chasing. `scripts/shadow_diagnose.py` records the split: on v014 the model is
-  22.3 dB against the canonical GT but 32.4 dB against a matched direct-only render.
-- **The shadowed-view deficit is not missing global illumination.** The GT is direct-only:
-  model-vs-GT on v014 is 22.3 dB, model-vs-a-fresh-direct-only-render is 32.4 dB, and the GT
-  vs that same render is 23.4 dB. The GT is only 5-9% brighter than a direct-only render in
-  shadow (one full bounce is 2.8x), so a fitted single-bounce coefficient lands at ~0.1 and buys
-  at most 1.8 dB. Most of the remaining loss on v011-v015/v020-v023 is the GT's own sampling and
-  denoise difference plus direct shadow/penumbra shape, not a missing indirect term. A full
-  cache is in `src/tsp/indirect.py`.
+- **The old canonical GT was in a different shading class (fixed 2026-11-22).** `gt24_lambert`
+  came from the procedural room, so sphere/cylinder/cone carried interpolated vertex normals;
+  `scene.npz` is an unwelded soup with one normal per face. On v014 the model scored 22.3 dB
+  against that GT and 32.4 dB against a matched soup render, while the two GTs differed from
+  each other by 23.4 dB. Scoring against a soup GT (`data/gt24_flat`, bit-reproducible) moved
+  rig A 25.64 -> 29.14 dB median and lifted v011-v015 by 7.7-10.1 dB: the whole band the
+  indirect item was chasing. `scripts/shadow_diagnose.py` keeps the split.
+- **The GT is direct-only but not noise-free.** `max_bounces=0` with world strength 0; a
+  `bounces=2` render is 2.8x brighter (16.9 dB). Pixels with analytic direct irradiance ~0
+  still carry 0.006-0.022 linear radiance from Cycles' direct sampling and denoise, so PSNR
+  against any GT flattens out in deep shadow. That is a reference-noise floor, not model error.
 - **Gold patch at 23%, pale strip at 12%** after the prior, down from 38% / 3%. Both track the
   shadow-edge gap above rather than a modelling error in the solve.
 - **No anti-aliasing.** Pixels are binary covered; edge pixels account for a few dB of the gap.
@@ -441,15 +438,13 @@ they track shadow shape, not the prior.
    the direct model against the matched `bounces=0` renders (v006/v014/v015/v020 already
    reproduced) to isolate PCF/area-shadow error, and only keep a damped cache if that leaves a
    real residual. Do not add another ambient scalar.
-   Status 2026-11-22 (diagnosis): the residual is a shading-class mismatch, not light. The
-   canonical GT is smooth-shaded, the model is face-constant; against a soup GT rendered with
-   the same pipeline (`data/gt24_soup`: `build_synthetic.py --soup ... --no-specular`) the
-   model scores rig A 29.14 / rig B 30.41 dB median, with v011-v015 up 7.7-10.1 dB. Remaining
-   weak views after the swap: v022/v023 (~25 dB, direct-dominant) and v000/v001 (+0.4/+0.8 dB).
-   Decision pending: adopt the soup GT as canonical and re-baseline every gate, or keep the
-   smooth GT and add interpolated normals to the model.
-2. Re-run the albedo sweep after that; `lambda` will need re-selecting again because the data
-   term on the shadowed faces changes. Do not carry 1000 over without re-measuring.
+   Closed 2026-11-22 (diagnosis): the residual was a shading-class mismatch, not light.
+   `data/gt24_flat` (soup, specular 0) is now canonical; the model scores rig A 29.14 / rig B
+   30.41 dB median, with v011-v015 up 7.7-10.1 dB. Residual weak views after the swap:
+   v022/v023 (~25 dB, direct-dominant) and v000/v001 (+0.4/+0.8 dB), to be looked at after the
+   albedo re-sweep.
+2. Re-run the albedo sweep against `data/gt24_flat` and re-select `lambda`. The data term
+   changed class with the GT, so do not carry 1000 over without re-measuring.
 3. Then the F1 verdict: `tsp.metrics.relight_verdict` with relight PSNR(B) vs novel-view PSNR(A),
    albedo RMSE and normal angular error against the canonical GT.
 

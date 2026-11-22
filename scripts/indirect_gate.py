@@ -23,7 +23,7 @@ from tsp.off_io import load_npz
 from tsp.raster import encode_srgb
 from tsp.shade import gt_albedo_from_soup, shade_view
 
-GT = Path("data/gt24_lambert")
+GT = Path("data/gt24_flat")
 
 
 def ref_srgb(path: Path) -> np.ndarray:
