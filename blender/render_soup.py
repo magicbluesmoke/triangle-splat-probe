@@ -159,7 +159,7 @@ def add_camera(az_deg, el_deg, dist, target=(0, 0, 0)):
     return cam
 
 
-def setup_render(res, samples, transparent=False):
+def setup_render(res, samples, transparent=False, rgba=False):
     sc = bpy.context.scene
     sc.render.engine = "CYCLES"
     sc.cycles.device = "CPU"
@@ -173,7 +173,7 @@ def setup_render(res, samples, transparent=False):
     sc.render.resolution_percentage = 100
     sc.render.film_transparent = transparent
     sc.render.image_settings.file_format = "PNG"
-    sc.render.image_settings.color_mode = "RGB"
+    sc.render.image_settings.color_mode = "RGBA" if rgba else "RGB"
     sc.render.image_settings.color_depth = "8"
     sc.view_settings.view_transform = "Standard"
     sc.view_settings.look = "None"
@@ -205,7 +205,18 @@ def main() -> int:
     ap.add_argument("--res", default="1280x720")
     ap.add_argument("--samples", type=int, default=48)
     ap.add_argument("--flat-samples", type=int, default=8)
+    ap.add_argument(
+        "--coverage",
+        action="store_true",
+        help="also render an RGBA coverage pass (<name>_alpha.png) for hole/silhouette metrics",
+    )
     ap.add_argument("--target", default="0,0,0")
+    ap.add_argument(
+        "--radius",
+        type=float,
+        default=None,
+        help="scene radius for the light rig when --fit is not used (reproduce a fixed rig)",
+    )
     ap.add_argument("--name", default=None)
     ap.add_argument(
         "--fit",
@@ -233,7 +244,7 @@ def main() -> int:
             f"robust centre {np.round(target, 2).tolist()} radius {radius:.2f}"
         )
     else:
-        radius = 1.0
+        radius = args.radius if args.radius is not None else 1.0
     bpy.ops.wm.read_factory_settings(use_empty=True)
     obj = build_mesh(soup)
     shaded = make_material("shaded")
@@ -268,6 +279,13 @@ def main() -> int:
         obj.data.materials[0] = make_material("normal")
         t_normal = render_to(out / f"{name}_normal.png")
 
+        # coverage pass: geometry seen against a transparent film, so holes inside the
+        # silhouette can be told apart from background outside it
+        t_alpha = 0.0
+        if args.coverage:
+            setup_render((W, H), args.flat_samples, transparent=True, rgba=True)
+            t_alpha = render_to(out / f"{name}_alpha.png")
+
         # restore lighting state for the next beauty render
         obj.data.materials[0] = shaded
         make_world()
@@ -284,6 +302,7 @@ def main() -> int:
                     "beauty": round(t_beauty, 2),
                     "albedo": round(t_albedo, 2),
                     "normal": round(t_normal, 2),
+                    "alpha": round(t_alpha, 2),
                 },
             }
         )

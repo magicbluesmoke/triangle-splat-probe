@@ -20,11 +20,18 @@ echo "== 2. F0 lit soup render (one view, ${RES}, ${SAMPLES} samples)"
 rm -rf out/f0
 $BLENDER --background --python blender/render_soup.py -- \
   --npz data/selftest/synth.npz --out out/f0 --views "30,18,1.0;95,22,1.15" \
-  --res "$RES" --samples "$SAMPLES" --flat-samples 2 2>&1 | grep -E "TSP_STATS|Error|Traceback" || true
+  --res "$RES" --samples "$SAMPLES" --flat-samples 2 --coverage 2>&1 | grep -E "TSP_STATS|Error|Traceback" || true
 
 echo
 echo "== 2b. F0 quantitative report"
 $PY scripts/analyze_f0.py --dir out/f0 --out out/f0/report.json | tail -40
+
+echo
+echo "== 2c. geometric prune + coverage metrics on the same soup"
+$PY -m tsp.prune prune data/selftest/synth.npz out/prune/synth.npz \
+  --weld-tol 1e-3 --min-area-quantile 1 --component-coverage 0.999
+$PY scripts/analyze_coverage.py --dir out/f0 > out/f0/coverage.json
+head -20 out/f0/coverage.json
 
 echo
 echo "== 3. F1 synthetic ground truth (2 views)"
@@ -56,9 +63,12 @@ def need(p, min_bytes=1000):
     print(f"  ok {p.name:<28} {p.stat().st_size/1024:7.1f} KB")
 
 f0 = Path("out/f0")
-for tag in ("beauty", "albedo", "normal"):
+for tag in ("beauty", "albedo", "normal", "alpha"):
     need(f0 / f"synth_v00_{tag}.png")
 need(f0 / "render_stats.json", 200)
+need(f0 / "coverage.json", 50)
+need(Path("out/prune/synth.npz"), 1000)
+need(Path("out/prune/synth.prune.json"), 200)
 
 gt = Path("data/synthetic")
 need(gt / "scene.npz", 2000)

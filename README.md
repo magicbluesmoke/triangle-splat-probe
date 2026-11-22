@@ -64,7 +64,8 @@ Cycles CPU, no display server). What exists and runs:
 | F0 quantitative analyzer | working | N·L correlation 0.71, fitted light within 24 deg of the key |
 | F1 procedural GT scene (2 rigs, cameras, A/B) | working | `psnr(A,B)=9.98 dB`, `psnr(A,albedo)=14.75 dB` |
 | F1 soup-driven GT (`--soup`) | working | same triangles the probe will optimise |
-| Metrics + verdict gate | working, 13 tests | `pytest -q` green |
+| Geometric prune + coverage metrics | working, 19 tests | `tsp.prune` CLI, `scripts/analyze_coverage.py` |
+| Metrics + verdict gate | working, 19 tests | `pytest -q` green |
 | Smoke harness with regression guards | working | `./scripts/smoke.sh` -> SMOKE OK |
 
 Measured on the synthetic set (480x270, 64 samples, Cycles CPU):
@@ -122,35 +123,78 @@ surface         recognisable room, visibly faceted, holey at boundaries, floater
 Verdict so far: the raw COFF is **not** game-ready opaque geometry, which is exactly what the
 Triangle Splatting+ paper reports. Their remedy is a `train_game_engine.py` pass that prunes
 low-opacity triangles and adds an opacity loss — opacity does not survive the COFF export, so the
-next step here is geometric pruning (small-area triangles, disconnected components) and comparison
-against the published reference renders.
+only prune available here is geometric. That was done next; see below.
+
+### Geometric pruning: does debris explain the facets and holes?
+
+No. Implemented in `src/tsp/prune.py`, measured with `scripts/analyze_coverage.py`.
+
+**First finding: the export is an unindexed soup.** Room is 973,048 faces over 2,919,144 vertices
+-- exactly 3 per face -- and **no position repeats at 1e-6, 1e-5 or 1e-4**. Index-space
+connectivity therefore reports 973,048 components and 100% boundary edges for any mesh; that is an
+artefact of the writer, not geometry. Connectivity has to be welded geometrically. At `--weld-tol
+0.01` (12% of the 0.083 median edge) Room welds to 653,718 vertices, 257,776 components, largest
+component 62.6% of faces but only 5.6% of surface area.
+
+**Second finding: face-count and area disagree, and area is the honest one.** Measured on Room:
+
+- faces farther than 2x the robust radius: 1.31% of faces but **78.9% of surface area** -- these
+  are huge long-range triangles, not specks. Distance-based floater culling would gut the model.
+- components with <2 faces: **92.1% of surface area** at tol 0.01. "Drop isolated components by
+  face count" deletes the surface, not the debris.
+
+So the only defensible geometric rules are area-weighted: drop degenerate triangles, drop the
+smallest N% by area, and keep components until an area coverage target is reached.
+
+| Variant | Faces removed | Area kept | Coverage v0/v1 | Hole frac v0/v1 | Norm median v0/v1 | Sharp edges v0/v1 | Beauty PSNR |
+|---|---|---|---|---|---|---|---|
+| Room raw | -- | 100% | 0.7200 / 0.6225 | 0.62% / 0.86% | 1.71 / 1.63 deg | 4.27% / 1.21% | -- |
+| Room mild (1%, 99.99% area) | 15,538 (1.6%) | 99.985% | unchanged | unchanged | unchanged | unchanged | 58.1 / 58.2 dB |
+| Room aggressive (5%, 99.9% area) | 71,059 (7.3%) | 99.859% | 0.7199 / 0.6224 | 0.62% / 0.87% | 1.70 / 1.62 | 4.26% / 1.22% | 44.7 / 45.7 dB |
+| Garden raw | -- | 100% | 0.8148 / 0.8942 | 2.19% / 0.82% | 7.69 / 3.60 | 8.99% / 0.65% | -- |
+| Garden mild | 19,781 (1.2%) | 99.975% | unchanged | unchanged | unchanged | unchanged | 51.8 / 67.8 dB |
+
+`hole_frac` is the background enclosed by the silhouette divided by the filled silhouette, from an
+RGBA coverage pass. `sharp edges` is the fraction of covered pixels whose normal jumps >30 deg to a
+neighbour; that is the faceting signal.
+
+**Conclusion:** removing 1.2-7.3% of triangles (0.02-0.14% of area) changes every facet and hole
+metric by less than 0.2%, and the renders are 44-68 dB PSNR / SSIM >= 0.997. Debris is not the
+cause of either failure signature. The faceting comes from the splat representation and its baked
+per-face radiance; the holes are genuine coverage gaps in the captured surface plus the ragged
+boundary of an open room scan. The F0 verdict stands: a raw COFF soup is not game-ready opaque
+geometry, and geometric pruning does not change that.
 
 ## Known gaps
 
 - **No differentiable rasteriser yet.** That is the second half of F1: fit per-triangle
   albedo/roughness against rig A, then evaluate under rig B. ~400 lines of plain PyTorch
   (project, SDF window, depth sort, composite) because no CUDA path exists on this GPU.
-- **Raw COFF is fragmented and needs pruning** before it is fair to judge shading quality;
-  opacity is lost in the export, so pruning must be geometric.
+- **Raw COFF has no shared vertices.** Every triangle is written with its own three vertices, so
+  connectivity only exists after a geometric weld; `tsp.prune` welds at a stated tolerance and the
+  pruning result is insensitive to it at the area levels used here. Opacity is lost in the export,
+  so the paper's opacity-based prune cannot be reproduced — only this geometric stand-in.
 - **No frame timing.** Cycles is not an engine: F0 answers "does it read as a surface", not
   "what does it cost in ms". Frame budget needs the later Godot/Vulkan pass.
 
 ## Next actions
 
-1. Download the published Room `.off`, convert, run F0 — first real-data facet test.
-2. Write the PyTorch SDF-window rasteriser and the rig-A fitting loop.
-3. Run the rig-B evaluation, apply `tsp.metrics.relight_verdict`, record the go/no-go.
+1. Write the PyTorch SDF-window rasteriser and the rig-A fitting loop.
+2. Run the rig-B evaluation, apply `tsp.metrics.relight_verdict`, record the go/no-go.
 
 ## Layout
 
 ```
 src/tsp/off_io.py       COFF/OFF reader, npz handoff, OBJ export, stats
+src/tsp/prune.py        geometric weld, components, boundary metrics, area-weighted pruning
 src/tsp/metrics.py      PSNR, SSIM, albedo RMSE, normal angular error
 src/tsp/config.py       paths from env with fallbacks
-blender/render_soup.py  F0: soup -> lit / albedo / normal renders
+blender/render_soup.py  F0: soup -> lit / albedo / normal / alpha-coverage renders
 blender/build_synthetic.py  F1: ground-truth scene, rigs, views
+scripts/analyze_f0.py   F0 shading report
+scripts/analyze_coverage.py  holes, silhouette parts, faceting, before/after deltas
 scripts/smoke.sh        end-to-end check
-tests/                  unit tests for the IO + metrics
+tests/                  unit tests for the IO, prune and metrics
 ```
 
 ## Environment
@@ -163,7 +207,13 @@ Python venv `.venv` (3.11) with numpy, pillow, scikit-image via `uv`.
 ```bash
 ./scripts/smoke.sh                       # full end-to-end check
 .venv/bin/python -m tsp.off_io --help    # converter
-$BLENDER_BIN --background --python blender/render_soup.py -- --npz ... --out out/f0
+.venv/bin/python -m tsp.prune analyze data/external/room.npz --weld-tol 0.01
+.venv/bin/python -m tsp.prune prune data/external/room.npz data/derived/room_mild.npz \
+  --weld-tol 0.01 --min-area-quantile 1 --component-coverage 0.9999
+.venv/bin/python scripts/analyze_coverage.py --compare out/prune_raw out/prune_mild
+$BLENDER_BIN --background --python blender/render_soup.py -- \
+  --npz data/external/room.npz --out out/f0_room --target "0.35,2.76,-2.06" \
+  --radius 9.49 --views "40,12,12.34;150,15,12.34" --res 640x360 --samples 16 --coverage
 ```
 
 ## Handoff format
