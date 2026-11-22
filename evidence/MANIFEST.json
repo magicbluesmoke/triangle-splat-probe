@@ -1,0 +1,27 @@
+{
+  "commit": "35cbabf",
+  "collected_utc": "2026-11-22T23:55:09+00:00",
+  "files": [
+    {
+      "file": "verdict.json",
+      "source": "out/verdict.json",
+      "bytes": 442,
+      "sha256": "c42eee1ba69e642825fa14357a4ce8c2e13abdf3a312107c06ba7b43510d4824",
+      "source_mtime": "2026-11-22T23:43:49+00:00"
+    },
+    {
+      "file": "shade_validate.json",
+      "source": "out/shade_validate.json",
+      "bytes": 5996,
+      "sha256": "6195482a7734008d20b6ec83f0275be50f1893ebb56c8b0b4dae1ad9694958a4",
+      "source_mtime": "2026-11-22T23:31:29+00:00"
+    },
+    {
+      "file": "albedo_solve_flat.json",
+      "source": "out/albedo_solve_flat.json",
+      "bytes": 17943,
+      "sha256": "b0f25d75515a9a4fa0c5ba9d4929e0798b4859547dc8586ceb0cb013517262d9",
+      "source_mtime": "2026-11-22T23:42:12+00:00"
+    }
+  ]
+}

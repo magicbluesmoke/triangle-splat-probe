@@ -1,0 +1,18 @@
+{
+  "verdict": {
+    "relight_vs_novel_db": -0.26,
+    "relight_within_3db": true,
+    "relight_ratio_ok": true,
+    "albedo_ok": true,
+    "normal_ok": true,
+    "pass": true
+  },
+  "albedo_rmse_material": 0.018386071332604458,
+  "albedo_rmse_face_weighted": 0.01109553419105338,
+  "novel_a_db": 32.1,
+  "novel_a_min": 29.51,
+  "relight_b_db": 32.355000000000004,
+  "rig_b_novel_db": 31.145,
+  "lambda_rel": 1000.0,
+  "sun_vis_mode": "ray"
+}

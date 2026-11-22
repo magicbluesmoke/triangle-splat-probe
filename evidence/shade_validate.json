@@ -1,0 +1,340 @@
+{
+  "views": [
+    {
+      "view": "v000",
+      "rig": "A",
+      "psnr_db": 30.6,
+      "lum_ratio": 1.004,
+      "seconds": 1.88
+    },
+    {
+      "view": "v000",
+      "rig": "B",
+      "psnr_db": 30.49,
+      "lum_ratio": 0.971,
+      "seconds": 2.47
+    },
+    {
+      "view": "v001",
+      "rig": "A",
+      "psnr_db": 30.57,
+      "lum_ratio": 1.005,
+      "seconds": 1.47
+    },
+    {
+      "view": "v001",
+      "rig": "B",
+      "psnr_db": 31.08,
+      "lum_ratio": 0.981,
+      "seconds": 2.34
+    },
+    {
+      "view": "v002",
+      "rig": "A",
+      "psnr_db": 30.45,
+      "lum_ratio": 1.002,
+      "seconds": 1.94
+    },
+    {
+      "view": "v002",
+      "rig": "B",
+      "psnr_db": 30.72,
+      "lum_ratio": 0.98,
+      "seconds": 2.35
+    },
+    {
+      "view": "v003",
+      "rig": "A",
+      "psnr_db": 30.24,
+      "lum_ratio": 1.0,
+      "seconds": 1.5
+    },
+    {
+      "view": "v003",
+      "rig": "B",
+      "psnr_db": 30.23,
+      "lum_ratio": 0.974,
+      "seconds": 2.35
+    },
+    {
+      "view": "v004",
+      "rig": "A",
+      "psnr_db": 30.06,
+      "lum_ratio": 0.997,
+      "seconds": 1.41
+    },
+    {
+      "view": "v004",
+      "rig": "B",
+      "psnr_db": 29.72,
+      "lum_ratio": 0.967,
+      "seconds": 2.36
+    },
+    {
+      "view": "v005",
+      "rig": "A",
+      "psnr_db": 30.52,
+      "lum_ratio": 0.995,
+      "seconds": 1.43
+    },
+    {
+      "view": "v005",
+      "rig": "B",
+      "psnr_db": 29.13,
+      "lum_ratio": 0.959,
+      "seconds": 2.38
+    },
+    {
+      "view": "v006",
+      "rig": "A",
+      "psnr_db": 31.86,
+      "lum_ratio": 0.994,
+      "seconds": 1.37
+    },
+    {
+      "view": "v006",
+      "rig": "B",
+      "psnr_db": 29.41,
+      "lum_ratio": 0.96,
+      "seconds": 2.41
+    },
+    {
+      "view": "v007",
+      "rig": "A",
+      "psnr_db": 33.2,
+      "lum_ratio": 0.994,
+      "seconds": 1.37
+    },
+    {
+      "view": "v007",
+      "rig": "B",
+      "psnr_db": 30.05,
+      "lum_ratio": 0.962,
+      "seconds": 2.4
+    },
+    {
+      "view": "v008",
+      "rig": "A",
+      "psnr_db": 32.85,
+      "lum_ratio": 0.991,
+      "seconds": 1.34
+    },
+    {
+      "view": "v008",
+      "rig": "B",
+      "psnr_db": 30.32,
+      "lum_ratio": 0.964,
+      "seconds": 2.66
+    },
+    {
+      "view": "v009",
+      "rig": "A",
+      "psnr_db": 33.41,
+      "lum_ratio": 0.989,
+      "seconds": 1.34
+    },
+    {
+      "view": "v009",
+      "rig": "B",
+      "psnr_db": 30.68,
+      "lum_ratio": 0.966,
+      "seconds": 2.39
+    },
+    {
+      "view": "v010",
+      "rig": "A",
+      "psnr_db": 33.23,
+      "lum_ratio": 0.986,
+      "seconds": 1.23
+    },
+    {
+      "view": "v010",
+      "rig": "B",
+      "psnr_db": 31.3,
+      "lum_ratio": 0.973,
+      "seconds": 2.34
+    },
+    {
+      "view": "v011",
+      "rig": "A",
+      "psnr_db": 33.3,
+      "lum_ratio": 0.983,
+      "seconds": 1.21
+    },
+    {
+      "view": "v011",
+      "rig": "B",
+      "psnr_db": 31.5,
+      "lum_ratio": 0.974,
+      "seconds": 2.31
+    },
+    {
+      "view": "v012",
+      "rig": "A",
+      "psnr_db": 32.94,
+      "lum_ratio": 0.981,
+      "seconds": 1.2
+    },
+    {
+      "view": "v012",
+      "rig": "B",
+      "psnr_db": 31.21,
+      "lum_ratio": 0.973,
+      "seconds": 2.3
+    },
+    {
+      "view": "v013",
+      "rig": "A",
+      "psnr_db": 32.7,
+      "lum_ratio": 0.977,
+      "seconds": 1.15
+    },
+    {
+      "view": "v013",
+      "rig": "B",
+      "psnr_db": 31.32,
+      "lum_ratio": 0.976,
+      "seconds": 2.35
+    },
+    {
+      "view": "v014",
+      "rig": "A",
+      "psnr_db": 32.65,
+      "lum_ratio": 0.979,
+      "seconds": 1.14
+    },
+    {
+      "view": "v014",
+      "rig": "B",
+      "psnr_db": 31.99,
+      "lum_ratio": 0.985,
+      "seconds": 2.41
+    },
+    {
+      "view": "v015",
+      "rig": "A",
+      "psnr_db": 31.85,
+      "lum_ratio": 0.983,
+      "seconds": 1.15
+    },
+    {
+      "view": "v015",
+      "rig": "B",
+      "psnr_db": 32.1,
+      "lum_ratio": 0.988,
+      "seconds": 2.43
+    },
+    {
+      "view": "v016",
+      "rig": "A",
+      "psnr_db": 32.34,
+      "lum_ratio": 0.99,
+      "seconds": 1.17
+    },
+    {
+      "view": "v016",
+      "rig": "B",
+      "psnr_db": 33.83,
+      "lum_ratio": 0.992,
+      "seconds": 2.39
+    },
+    {
+      "view": "v017",
+      "rig": "A",
+      "psnr_db": 33.12,
+      "lum_ratio": 0.994,
+      "seconds": 1.2
+    },
+    {
+      "view": "v017",
+      "rig": "B",
+      "psnr_db": 33.86,
+      "lum_ratio": 0.989,
+      "seconds": 2.48
+    },
+    {
+      "view": "v018",
+      "rig": "A",
+      "psnr_db": 33.45,
+      "lum_ratio": 0.998,
+      "seconds": 1.23
+    },
+    {
+      "view": "v018",
+      "rig": "B",
+      "psnr_db": 33.45,
+      "lum_ratio": 0.986,
+      "seconds": 2.56
+    },
+    {
+      "view": "v019",
+      "rig": "A",
+      "psnr_db": 32.9,
+      "lum_ratio": 1.0,
+      "seconds": 1.27
+    },
+    {
+      "view": "v019",
+      "rig": "B",
+      "psnr_db": 32.93,
+      "lum_ratio": 0.983,
+      "seconds": 2.44
+    },
+    {
+      "view": "v020",
+      "rig": "A",
+      "psnr_db": 31.57,
+      "lum_ratio": 1.003,
+      "seconds": 1.32
+    },
+    {
+      "view": "v020",
+      "rig": "B",
+      "psnr_db": 32.53,
+      "lum_ratio": 0.984,
+      "seconds": 2.42
+    },
+    {
+      "view": "v021",
+      "rig": "A",
+      "psnr_db": 30.64,
+      "lum_ratio": 1.005,
+      "seconds": 1.35
+    },
+    {
+      "view": "v021",
+      "rig": "B",
+      "psnr_db": 32.88,
+      "lum_ratio": 0.986,
+      "seconds": 2.38
+    },
+    {
+      "view": "v022",
+      "rig": "A",
+      "psnr_db": 29.51,
+      "lum_ratio": 1.004,
+      "seconds": 1.4
+    },
+    {
+      "view": "v022",
+      "rig": "B",
+      "psnr_db": 31.0,
+      "lum_ratio": 0.976,
+      "seconds": 2.37
+    },
+    {
+      "view": "v023",
+      "rig": "A",
+      "psnr_db": 29.83,
+      "lum_ratio": 1.007,
+      "seconds": 1.42
+    },
+    {
+      "view": "v023",
+      "rig": "B",
+      "psnr_db": 30.3,
+      "lum_ratio": 0.971,
+      "seconds": 2.35
+    }
+  ]
+}

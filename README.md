@@ -70,6 +70,21 @@ Cycles CPU, no display server). What exists and runs:
 | Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (64 tests) |
 | Smoke harness with regression guards | working | `./scripts/smoke.sh` -> SMOKE OK, includes raster validation |
 
+### Where the numbers live
+
+`out/` is 1.8 GB of renders, caches and scratch sweeps and stays gitignored. The three small
+reports that the claims above cite are copied into `evidence/` by
+`scripts/collect_evidence.py`, together with `evidence/MANIFEST.json` (source path, size, sha256,
+commit). `evidence/` is 24 KB and tracked, so a checkout carries the data behind "rig A 32.10 dB"
+instead of only the sentence, and a change in shading shows up as a JSON diff in the same commit.
+
+The allowlist in the script is explicit and must stay explicit: three names, added only when a
+README claim cites one and removed when the claim goes. A glob or a git hook would slowly turn
+scratch reports into authoritative-looking history, which is the failure this repo has already
+hit twice. `tests/test_evidence.py` verifies the manifest hashes (so an edited number cannot
+survive a test run) and that the verdict, the 48-row validation table and the albedo report still
+agree with each other.
+
 Measured on the synthetic set (640x480, 64 samples, Cycles CPU):
 
 ```
@@ -540,7 +555,7 @@ they track shadow shape, not the prior.
 src/tsp/off_io.py       COFF/OFF reader, npz handoff, OBJ export, stats
 src/tsp/prune.py        geometric weld, components, boundary metrics, area-weighted pruning
 src/tsp/raster.py       CPU triangle rasteriser: projection, near clip, depth, barycentrics
-src/tsp/shade.py        Lambert + soft-shadow shading, light parsing, cube shadow maps
+src/tsp/shade.py        Lambert shading, shadow maps, ray-sampled sun disc
 src/tsp/albedo_prior.py mesh graph Laplacian prior for low-evidence albedo faces
 src/tsp/indirect.py     single-bounce indirect gather with embree pair visibility
 src/tsp/metrics.py      PSNR, SSIM, albedo RMSE, normal angular error
@@ -555,8 +570,9 @@ scripts/solve_albedo.py      per-face albedo solve, lambda sweep, held-out relig
 scripts/ambient_const.py     scalar/occlusion/dark-fill ambient family fit, view split
 scripts/indirect_gate.py     one-bounce cache gate with a fitted effective coefficient
 blender/render_calib.py      one light at a time, for unit calibration
+scripts/collect_evidence.py  copies the cited reports into evidence/ + sha256 manifest
 scripts/smoke.sh        end-to-end check
-tests/                  unit tests for the IO, prune and metrics
+tests/                  unit tests: IO, prune, metrics, shading, lambda rule, evidence
 ```
 
 ## Environment
