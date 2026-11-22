@@ -11,8 +11,12 @@ an independent scalar least squares:
 
     a_f,c = pi * sum_p I_p,c S_p,c / sum_p S_p,c^2
 
-Faces with no evidence fall back to the mean solved albedo. Albedo is solved
-from rig A only; rig B beauty renders are the held-out relight check.
+That is exact only where the summed squared irradiance is large. Faces seen at
+grazing angles or in shadow have almost no information and the plain ratio
+collapses (the 190-face band in rig A/B relight), so the default solve adds a
+mesh-smoothness prior (see tsp.albedo_prior) whose strength is chosen by the
+sweep below rather than hardcoded. Albedo is solved from rig A only; rig B
+beauty renders are the held-out relight check.
 """
 
 from __future__ import annotations
@@ -24,11 +28,15 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+import tsp.albedo_prior as prior
 import tsp.shade as sh
 from tsp.off_io import load_npz
 from tsp.raster import encode_srgb
 
 RIDGE = 1e-6
+WEAK_FACES = 190
+HOLDOUT_FRAC = 0.1
+SWEEP = [0.0, 1e-4, 1e-3, 1e-2, 1e-1, 1.0, 1e1, 1e2, 1e3, 1e4]
 
 
 def srgb_to_linear(img: np.ndarray) -> np.ndarray:
@@ -41,7 +49,12 @@ def psnr(a: np.ndarray, b: np.ndarray) -> float:
     return 10.0 * np.log10(1.0 / max(mse, 1e-12))
 
 
-def solve(gt: Path, rig: str, views: list[str], samples: int, mode: str):
+def accumulate(gt: Path, rig: str, views: list[str], samples: int, mode: str, cache: Path | None = None):
+    """Pool every pixel of every training view into per-face normal equations.
+
+    The pool takes ~90 s for 24 views, so it is cached on (gt, rig, samples,
+    mode); a lambda sweep then costs only the solves.
+    """
     soup = load_npz(gt / "scene.npz")
     verts = soup.verts.astype(np.float64)
     faces = soup.faces.astype(np.int64)
@@ -50,101 +63,225 @@ def solve(gt: Path, rig: str, views: list[str], samples: int, mode: str):
     rigs = {r["name"]: r for r in json.loads((gt / "rigs.json").read_text())}
     res = (640, 480)
 
-    ata = np.zeros((n_faces, 3))
-    atb = np.zeros((n_faces, 3))
-    seen = np.zeros(n_faces, dtype=np.int64)
-    pixels = 0
-
-    for view in views:
-        img = srgb_to_linear(np.asarray(Image.open(gt / "gt" / f"{view}_{rig}.png").convert("RGB")))
-        out = sh.shade_view(verts, faces, cams[view], rigs[rig], res, np.zeros((n_faces, 3)), samples, mode)
-        mask = out["mask"]
-        fid = out["face_id"][mask]
-        s = np.zeros((int(mask.sum()), 3))
-        for term in out["terms"]:
-            s += term["E"]
-        target = img[mask]
-        np.add.at(ata, fid, s * s)
-        np.add.at(atb, fid, s * target)
-        np.add.at(seen, fid, 1)
-        pixels += int(mask.sum())
-
-    ridge = RIDGE * float(np.median(ata[seen > 0])) if (seen > 0).any() else RIDGE
-    albedo = np.pi * atb / (ata + ridge)
-    albedo = np.clip(albedo, 0.0, 1.0)
-    known = seen > 0
-    if known.any():
-        albedo[~known] = np.median(albedo[known], axis=0)
+    key = cache and cache.with_name(f"{cache.stem}_{gt.name}_{rig}_s{samples}_{mode}.npz")
+    if key and key.exists():
+        z = np.load(key)
+        ata, atb, seen, pixels = z["ata"], z["atb"], z["seen"], int(z["pixels"])
+        print(f"cache hit {key.name}", flush=True)
     else:
-        albedo[:] = 0.5
-    return albedo, {"faces": int(n_faces), "seen_faces": int(known.sum()), "pixels": pixels, "ridge": ridge}, known
+        ata = np.zeros((n_faces, 3))
+        atb = np.zeros((n_faces, 3))
+        seen = np.zeros(n_faces, dtype=np.int64)
+        pixels = 0
+        for view in views:
+            img = srgb_to_linear(np.asarray(Image.open(gt / "gt" / f"{view}_{rig}.png").convert("RGB")))
+            out = sh.shade_view(verts, faces, cams[view], rigs[rig], res, np.zeros((n_faces, 3)), samples, mode)
+            mask = out["mask"]
+            fid = out["face_id"][mask]
+            s = np.zeros((int(mask.sum()), 3))
+            for term in out["terms"]:
+                s += term["E"]
+            target = img[mask]
+            np.add.at(ata, fid, s * s)
+            np.add.at(atb, fid, s * target)
+            np.add.at(seen, fid, 1)
+            pixels += int(mask.sum())
+        if key:
+            key.parent.mkdir(parents=True, exist_ok=True)
+            np.savez(key, ata=ata, atb=atb, seen=seen, pixels=pixels)
+
+    return {
+        "verts": verts, "faces": faces, "cams": cams, "rigs": rigs,
+        "ata": ata, "atb": atb, "seen": seen, "pixels": pixels,
+        "soup": soup, "res": res,
+    }
+
+
+def face_errors(albedo: np.ndarray, gt_albedo: np.ndarray, sel: np.ndarray) -> dict:
+    rel = np.linalg.norm(albedo - gt_albedo, axis=1) / np.maximum(np.linalg.norm(gt_albedo, axis=1), 1e-6)
+    if not sel.any():
+        return {"faces": 0}
+    return {
+        "faces": int(sel.sum()),
+        "median_rel_err": float(np.median(rel[sel])),
+        "p90_rel_err": float(np.percentile(rel[sel], 90)),
+        "max_rel_err": float(rel[sel].max()),
+    }
+
+
+def relight(ctx: dict, albedo: np.ndarray, gt: Path, rig: str, views: int, samples: int, mode: str) -> dict:
+    out = []
+    for view in sorted(ctx["cams"])[:views]:
+        ref = np.asarray(Image.open(gt / "gt" / f"{view}_{rig}.png").convert("RGB")) / 255.0
+        sh_out = sh.shade_view(ctx["verts"], ctx["faces"], ctx["cams"][view], ctx["rigs"][rig],
+                               ctx["res"], albedo, samples, mode)
+        pred = np.zeros_like(ref)
+        pred[sh_out["mask"]] = encode_srgb(sh_out["rgb"][sh_out["mask"]])
+        out.append({"view": view, "psnr_db": round(psnr(pred, ref), 2)})
+    return {
+        "per_view": out,
+        "median_db": float(np.median([r["psnr_db"] for r in out])) if out else None,
+        "min_db": float(np.min([r["psnr_db"] for r in out])) if out else None,
+    }
+
+
+def holdout_error(ctx: dict, gt_albedo: np.ndarray, edges, lam: float, rng: np.random.Generator) -> dict:
+    """Zero the evidence of random well-observed faces and see if the prior rebuilds them.
+
+    Well-observed faces are a fair stand-in for the low-evidence band: the fit
+    sees no data for them, exactly like a grazing or shadowed face, while their
+    ground-truth albedo stays available for scoring.
+    """
+    info = ctx["ata"].mean(axis=1)
+    strong = np.flatnonzero(info > np.median(info[info > 0]))
+    held = rng.choice(strong, max(1, int(HOLDOUT_FRAC * len(strong))), replace=False)
+    ata, atb = ctx["ata"].copy(), ctx["atb"].copy()
+    ata[held] = 0.0
+    atb[held] = 0.0
+    albedo = prior.solve(ata, atb, edges, lam, RIDGE) if lam > 0 else _plain(ata, atb)
+    held_mask = np.zeros(len(info), dtype=bool)
+    held_mask[held] = True
+    return face_errors(np.clip(albedo, 0.0, 1.0), gt_albedo, held_mask)
+
+
+def _plain(ata: np.ndarray, atb: np.ndarray) -> np.ndarray:
+    """The original per-face solve: one global ridge, unseen faces to the median."""
+    known = ata[:, 0] > 0
+    ridge = RIDGE * float(np.median(ata[known])) if known.any() else RIDGE
+    albedo = np.clip(np.pi * atb / (ata + ridge), 0.0, 1.0)
+    albedo[~known] = np.median(albedo[known], axis=0) if known.any() else 0.5
+    return albedo
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--gt", default="data/gt24")
+    ap.add_argument("--gt", default="data/gt24_lambert")
     ap.add_argument("--rig", default="A")
     ap.add_argument("--samples", type=int, default=16)
     ap.add_argument("--mode", default="one_sided")
     ap.add_argument("--relight-rig", default="B")
     ap.add_argument("--relight-views", type=int, default=6)
+    ap.add_argument("--prior", choices=["laplacian", "none"], default="laplacian")
+    ap.add_argument("--lam", default="auto", help="absolute information units, or 'auto' to sweep")
+    ap.add_argument("--cache", default="out/.cache/albedo_pool")
+    ap.add_argument("--no-cache", action="store_true")
     ap.add_argument("--out", default="out/albedo_solve.json")
     args = ap.parse_args()
 
     gt = Path(args.gt)
-    soup = load_npz(gt / "scene.npz")
-    verts = soup.verts.astype(np.float64)
-    faces = soup.faces.astype(np.int64)
-    cams = {c["view"]: c for c in json.loads((gt / "cameras.json").read_text())}
-    rigs = {r["name"]: r for r in json.loads((gt / "rigs.json").read_text())}
-    gt_albedo = sh.gt_albedo_from_soup(soup.colors[:, :3])
+    train_views = sorted(c["view"] for c in json.loads((gt / "cameras.json").read_text()))
+    ctx = accumulate(gt, args.rig, train_views, args.samples, args.mode,
+                     None if args.no_cache else Path(args.cache))
+    faces = ctx["faces"]
+    n_faces = faces.shape[0]
+    gt_albedo = sh.gt_albedo_from_soup(ctx["soup"].colors[:, :3])
+    edges = prior.face_adjacency(faces)
+    known = ctx["seen"] > 0
+    info = np.where(known, ctx["ata"].mean(axis=1), np.inf)
+    # report-only failure band: the least-informed faces that were seen at all,
+    # never used for tuning (lambda is chosen on held-out faces and relight)
+    weak = np.zeros(n_faces, dtype=bool)
+    weak[np.argsort(info)[:WEAK_FACES]] = True
 
-    train_views = sorted(cams)
-    albedo, stats, known = solve(gt, args.rig, train_views, args.samples, args.mode)
+    stats = {"faces": int(n_faces), "seen_faces": int(known.sum()), "pixels": ctx["pixels"],
+             "edge_pairs": len(edges[0]), "face_pairs_expected_max": int(3 * n_faces)}
 
-    # albedo accuracy against the GT albedo the renderer used, over faces the
-    # cameras actually saw (hidden interior faces carry no evidence)
-    err = np.abs(albedo - gt_albedo)
-    per_face = np.linalg.norm(err, axis=1) / np.maximum(np.linalg.norm(gt_albedo, axis=1), 1e-6)
+    sweep = []
+    cap = float(np.median(ctx["ata"][known])) if known.any() else 1.0
+    if args.prior == "none":
+        lams = [0.0]
+    elif args.lam == "auto":
+        lams = SWEEP
+    else:
+        lams = [float(args.lam)]
+    lams = [lam if lam == 0.0 else lam * cap for lam in lams]  # relative -> absolute units
+
+    for lam in lams:
+        if lam == 0.0:
+            albedo = _plain(ctx["ata"], ctx["atb"])
+            fill = {"unobserved_faces": int((~known).sum()), "median": None}
+        else:
+            albedo = np.clip(prior.solve(ctx["ata"], ctx["atb"], edges, lam, RIDGE), 0.0, 1.0)
+            albedo, fill = prior.fill_unobserved(albedo, ctx["ata"], faces, edges)
+        row = {
+            "lambda_rel": round(lam / cap, 6) if cap else 0.0,
+            "lambda": lam,
+            "all_seen": face_errors(albedo, gt_albedo, known),
+            "weak_190": face_errors(albedo, gt_albedo, weak & known),
+            "heldout_faces": holdout_error(ctx, gt_albedo, edges, lam, np.random.default_rng(0)),
+            "relight": relight(ctx, albedo, gt, args.relight_rig, 3, args.samples, args.mode),
+            "fill": fill,
+        }
+        sweep.append(row)
+        print(f"lam={row['lambda_rel']:.4g} relight={row['relight']['median_db']:.2f} "
+              f"all={row['all_seen']['median_rel_err']:.3f} weak={row['weak_190'].get('median_rel_err', float('nan')):.3f} "
+              f"hold={row['heldout_faces'].get('median_rel_err', float('nan')):.3f}", flush=True)
+
+    # Selection: minimise the error on held-out well-observed faces. Those faces
+    # had their evidence removed, which is exactly the weak band's condition, and
+    # unlike total error it turns upward once the prior starts flattening real
+    # material boundaries (all_seen median keeps falling while p90 falls too,
+    # which is the signature of over-smoothing, not of accuracy).
+    base = sweep[0]
+    nonzero = [r for r in sweep if r["lambda"] > 0 and r["heldout_faces"].get("median_rel_err") is not None]
+    feasible = [
+        r for r in nonzero
+        if (r["relight"]["median_db"] or -99) >= (base["relight"]["median_db"] or -99) - 0.1
+    ]
+    # A flat held-out curve means the prior strength is not identifiable on this
+    # GT (the score is dominated by a model error the prior cannot fix, e.g.
+    # specular). Say so instead of pretending the argmin is meaningful.
+    flat = False
+    if len(feasible) > 1:
+        e = [r["heldout_faces"]["median_rel_err"] for r in feasible]
+        flat = (max(e) - min(e)) < 0.02 * min(e)
+    if args.prior == "none" or not feasible:
+        chosen = base
+    else:
+        best_e = min(r["heldout_faces"]["median_rel_err"] for r in feasible)
+        near = [r for r in feasible if r["heldout_faces"]["median_rel_err"] <= best_e * 1.05]
+        chosen = min(near, key=lambda r: (r["all_seen"]["median_rel_err"], r["lambda"]))
+    best = chosen
+    final_albedo = (np.clip(prior.solve(ctx["ata"], ctx["atb"], edges, best["lambda"], RIDGE), 0.0, 1.0)
+                    if best["lambda"] > 0 else _plain(ctx["ata"], ctx["atb"]))
+    final_albedo, fill = prior.fill_unobserved(final_albedo, ctx["ata"], faces, edges) if best["lambda"] > 0 else (final_albedo, best["fill"])
+    full_relight = relight(ctx, final_albedo, gt, args.relight_rig, args.relight_views, args.samples, args.mode)
+
     report = {
+        "gt": str(gt),
         "stats": stats,
-        "albedo_psnr_db": psnr(albedo[known], gt_albedo[known]) if known.any() else None,
-        "albedo_median_rel_err": float(np.median(per_face[known])) if known.any() else None,
-        "albedo_p90_rel_err": float(np.percentile(per_face[known], 90)) if known.any() else None,
+        "prior": args.prior,
+        "chosen_lambda": best["lambda"],
+        "chosen_lambda_rel": best["lambda_rel"],
+        "at_grid_edge": bool(best["lambda"] == max(r["lambda"] for r in sweep) and best["lambda"] > 0),
+        "lambda_unidentifiable": flat,
+        "sweep": sweep,
+        "all_seen": face_errors(final_albedo, gt_albedo, known),
+        "weak_190": face_errors(final_albedo, gt_albedo, weak & known),
+        "fill": fill,
+        "relight": full_relight,
+        "relight_median_db": full_relight["median_db"],
+        "relight_views": full_relight["per_view"],
     }
+    report["albedo_median_rel_err"] = report["all_seen"]["median_rel_err"]
+    report["albedo_p90_rel_err"] = report["all_seen"]["p90_rel_err"]
 
-    # per-material breakdown (faces are grouped by their exact GT albedo)
     _, mat_ids = np.unique(np.round(gt_albedo, 6), axis=0, return_inverse=True)
     mats = []
     for m in range(int(mat_ids.max()) + 1):
         sel = (mat_ids == m) & known
         if not sel.any():
             continue
-        mats.append(
-            {
-                "gt": np.round(gt_albedo[sel][0], 3).tolist(),
-                "solved": np.round(np.median(albedo[sel], axis=0), 3).tolist(),
-                "median_rel_err": float(np.median(per_face[sel])),
-                "faces": int(sel.sum()),
-            }
-        )
+        e = face_errors(final_albedo, gt_albedo, sel)
+        mats.append({"gt": np.round(gt_albedo[sel][0], 3).tolist(),
+                     "solved": np.round(np.median(final_albedo[sel], axis=0), 3).tolist(),
+                     "median_rel_err": e["median_rel_err"], "faces": e["faces"]})
     report["materials"] = mats
-
-    # held-out relight: render the other rig with the solved albedo and compare
-    relight = []
-    for view in sorted(cams)[: args.relight_views]:
-        ref = np.asarray(Image.open(gt / "gt" / f"{view}_{args.relight_rig}.png").convert("RGB")) / 255.0
-        out = sh.shade_view(verts, faces, cams[view], rigs[args.relight_rig], (640, 480), albedo, args.samples, args.mode)
-        pred = np.zeros_like(ref)
-        pred[out["mask"]] = encode_srgb(out["rgb"][out["mask"]])
-        relight.append({"view": view, "psnr_db": round(psnr(pred, ref), 2)})
-    report["relight"] = relight
-    report["relight_median_db"] = float(np.median([r["psnr_db"] for r in relight])) if relight else None
 
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(report, indent=2))
-    print(json.dumps({k: report[k] for k in ("stats", "albedo_psnr_db", "albedo_median_rel_err", "relight_median_db")}, indent=2))
-    print("materials:", json.dumps(mats, indent=2))
+    print(json.dumps({k: report[k] for k in ("stats", "chosen_lambda_rel", "albedo_median_rel_err",
+                                             "albedo_p90_rel_err", "weak_190", "relight_median_db")}, indent=2))
     return 0
 
 

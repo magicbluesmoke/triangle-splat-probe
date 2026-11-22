@@ -1,0 +1,22 @@
+{
+  "canonical": "gt24_lambert",
+  "decided": "2026-11-22",
+  "rule": "A GT set is canonical only if the shading model can reproduce it in principle. The F1 model is direct-only Lambert, so a GT rendered with a Principled specular lobe is not a target: its view-dependent Fresnel rim is unfittable, and every dB lost to it is spent on a model-class question F1 does not ask.",
+  "sets": {
+    "gt24_lambert": {
+      "role": "canonical",
+      "render": "build_synthetic.py --no-specular (Principled specular 0)",
+      "use": "all gates: shading PSNR, albedo error, relight PSNR, prior selection"
+    },
+    "gt24": {
+      "role": "stress",
+      "render": "build_synthetic.py default (Principled specular 0.5)",
+      "use": "report only, never a gate; revisit if a specular term is added to shade.py"
+    }
+  },
+  "evidence": {
+    "shading_gate_rig_a_median_db": {"gt24_lambert": 23.94, "gt24": 24.8},
+    "albedo_median_rel_err_no_prior": {"gt24_lambert": 0.163, "gt24": 0.465},
+    "note": "the albedo gap is the decisive one: under the specular GT the quantity being solved for is not identifiable, so its error is a property of the GT, not of the solve."
+  }
+}

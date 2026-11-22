@@ -64,9 +64,10 @@ Cycles CPU, no display server). What exists and runs:
 | F0 quantitative analyzer | working | N·L correlation 0.71, fitted light within 24 deg of the key |
 | F1 GT set: 24 views, 2 rigs, soup geometry | working | `data/gt24` (96 renders, direct-only Cycles); `psnr(A,B)=9.32 dB` |
 | F1 CPU rasteriser (geometry pass) | working, 8 tests | 24/24 views; albedo PSNR 34.4-55.4 dB, normal error 0.5 deg median |
-| F1 shading pass (soft shadows, smooth normals) | WIP, 7 tests | rig A 15.5 dB / rig B 17.4 dB median vs Cycles; exposure ratio 1.01-1.13 |
+| F1 shading pass (soft shadows, smooth normals) | working, 7 tests | one_sided settled: rig A 23.94 dB median (min 22.85) on the canonical GT, rig B 28.19 held out |
+| F1 albedo solve + low-evidence prior | working, 7 tests | median face error 16.3% -> 1.9%, weak-190 85% -> 1.7%, held-out relight 23.02 -> 25.37 dB |
 | Geometric prune + coverage metrics | working, 19 tests | `tsp.prune` CLI, `scripts/analyze_coverage.py` |
-| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (34 tests) |
+| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (41 tests) |
 | Smoke harness with regression guards | working | `./scripts/smoke.sh` -> SMOKE OK, includes raster validation |
 
 Measured on the synthetic set (640x480, 64 samples, Cycles CPU):
@@ -219,21 +220,109 @@ rig B  median 17.4 dB  min 13.5 dB  exposure ratio 1.01
 ```
 
 Per-material means match within 1-3% on the front views (wall 0.555 pred vs 0.549 GT),
-so exposure and albedo are right; the error is in the **shadow boundary placement**
-and in views 12-19, where the camera looks at outside-facing walls and the model
-over-lights them by up to 1.8x. The two-sided shading convention is the open
-question: `|N.L|` beats a viewer-facing normal on the closed-box views but not on
-the back views. Resolve that before trusting any albedo fitted through this pass.
+so exposure and albedo are right. Two defects dominated the remaining gap and both are fixed:
 
-The GT is now rendered with `max_bounces = 0` and world strength 0: global
+1. **The isolated-render labels were wrong.** `render_calib.py` indexed `bpy.data.objects`,
+   which is alphabetical, not creation order, so key and fill were swapped in every
+   "isolated" image (`A_key.png` was the area light). Selection is now by object name.
+2. **~2x darkening on oblique views was a shadow-map sampling bug**, not the convention:
+   `floor()` instead of `round()` on the projected pixel put receivers a texel off their
+   true depth, so ~40% of every area-lit surface self-shadowed; a single 140 deg area map
+   also needs a 3x3 max-filtered depth compare.
+
+The two-sided convention, settled on the isolated per-light renders at v000 (16 samples),
+three candidates scored per view:
+
+```
+abs        21.59 dB
+one_sided  28.73 dB   <- chosen
+two_sided  28.59 dB
+```
+
+One-sided fits are now all near 1.0 (SUN 1.02, AREA 0.895, POINT 0.994), so Blender's light
+units map onto the analytic model directly. Rig A median is 24.80 dB (min 21.78) on the
+specular GT and 23.94 dB (min 22.85) on the pure-Lambertian GT; rig B, held out, 29.06 / 28.19.
+
+The 0.9 dB difference is the specular GT's view-dependent Fresnel rim, which a Lambertian
+model cannot reproduce. `GT_MANIFEST.json` therefore makes **`data/gt24_lambert` canonical**
+(`build_synthetic.py --no-specular`) and keeps `data/gt24` as a report-only stress set: a GT is
+only a fair target if the model could reproduce it in principle.
+
+The GT is rendered with `max_bounces = 0` and world strength 0: global
 illumination would otherwise be absorbed into the fitted albedo and the probe would
 measure the wrong thing.
 
+### Albedo solve and the low-evidence prior
+
+`scripts/solve_albedo.py` pools every pixel of every rig A view into per-face normal
+equations and solves `a_f = pi * atb_f / (ata_f + r)` per face and channel. That ratio is
+correct only where `ata_f` (summed squared irradiance) is large. Measured on the canonical GT:
+
+```
+5,582 faces   4,308 seen   1,274 never seen   8,365 face pairs share an edge
+   ata quantile      faces    information share
+   0                  1274     0.000
+   1-10                170     0.000
+   10-100              990     0.012
+   100-1000           2769     0.351
+   >1000               395     0.637
+```
+
+So 190 seen faces carry essentially zero information: their albedo was noise amplified by
+`1/ata` and clipped. `src/tsp/albedo_prior.py` replaces the scalar ridge with a mesh graph
+Laplacian prior, `min sum_f ata_f (a_f - a_obs_f)^2 + lam sum_edges (a_f - a_g)^2`, weighting
+by Fisher information rather than pixel count (a shadowed face has pixels but no information).
+`lam` is never hardcoded: it is swept and chosen to minimise reconstruction error on held-out
+well-observed faces whose evidence was zeroed, which is the same condition as the weak band
+and turns upward once the prior starts flattening real material boundaries.
+
+| lambda (x median ata) | median face err | p90 | weak-190 | held-out faces | relight (3 views) |
+|---|---|---|---|---|---|
+| 0 (no prior) | 0.163 | 0.852 | 0.852 | 0.235 | 24.40 |
+| 1e-4 | 0.146 | 1.382 | 0.955 | 0.042 | 24.40 |
+| 1e-3 | 0.124 | 0.993 | 0.864 | 0.042 | 24.40 |
+| 1e-2 | 0.114 | 0.842 | 0.816 | 0.042 | 24.40 |
+| 0.1 | 0.099 | 0.623 | 0.348 | 0.041 | 24.41 |
+| 1 | 0.062 | 0.381 | 0.104 | 0.041 | 24.46 |
+| 10 | 0.040 | 0.259 | 0.058 | 0.040 | 24.76 |
+| 100 | 0.031 | 0.163 | 0.039 | 0.041 | 25.13 |
+| **1000 (chosen)** | **0.019** | **0.079** | **0.017** | **0.021** | **25.22** |
+| 10000 (over-smoothed) | 0.046 | 0.066 | 0.048 | 0.046 | 25.24 |
+
+A prior too weak to help still hurts (1e-4 to 1e-2 push p90 *above* the no-prior value): it
+redistributes a little mass without adding information, which is worse than leaving the noise
+clipped. The useful range is 100-1000.
+
+Held-out rig B relight, six views: **23.02 -> 25.37 dB median**. Per view the control decays
+with camera index (25.10, 24.40, 23.77, 22.27, 20.12, 18.93) while the prior is flat
+(25.62, 25.16, 25.22, 25.44, 25.55, 25.30): the prior removes a failure that was growing with
+view angle, not just a constant offset.
+
+The `10000` row is the over-smoothing signature — median error doubles while p90 *falls*,
+because a flat field looks tidy in aggregate and destroys real material boundaries. That is why
+selection is on held-out-face error, not on total error.
+
+**What the prior did not fix.** Grouping faces by GT albedo exposes a different residual:
+
+```
+GT albedo                 faces  median ata   seen px   a_obs/gt    zero-info faces
+[0.068 0.262 0.089]        3072      0.19      112      0.894          1415
+[0.552 0.048 0.034]        2208      1.12      231      0.916           957
+[0.604 0.371 0.048] (gold)  188      8.55      962      0.044            84
+[0.871 0.871 0.839] (strip)  94      0.00     1334      0.000            52
+```
+
+The gold patch is *well observed* (962 view-pixels per face) yet the analytic model assigns it
+~1/22 of the irradiance Cycles does; the pale strip gets exactly zero. Those two materials stay
+at 38% and 3% error after the prior. That is a localized shading-model deficit, not missing
+prior evidence, and it is the next lever rather than another regulariser.
+
 ## Known gaps
 
-- **Shading convention unresolved.** Direct Lambert with soft shadows is in place, but the
-  two-sided normal convention and the area-panel shadow shape still cost 3-9 dB against Cycles.
-  Fix that before fitting albedo, or the albedo will absorb the error.
+- **Localized irradiance deficit, not yet explained.** Two materials are lit far too little by
+  the analytic model: the gold patch (188 faces, well observed at ~962 view-pixels each) gets
+  ~1/22 of the Cycles irradiance, and the pale wall strip (94 faces) gets exactly zero. Both
+  survive the albedo prior at 38% / 3% face error. The prior is masking it, not fixing it.
 - **No anti-aliasing.** Pixels are binary covered; edge pixels account for a few dB of the gap.
 - **Raw COFF has no shared vertices.** Every triangle is written with its own three vertices, so
   connectivity only exists after a geometric weld; `tsp.prune` welds at a stated tolerance and the
@@ -244,10 +333,14 @@ measure the wrong thing.
 
 ## Next actions
 
-1. Settle the two-sided shading convention against the isolated per-light renders, then
-   re-check rig A/B PSNR (target > 22 dB before fitting).
-2. Solve per-face albedo under rig A (diffuse-only closed form first; add GGX only if albedo
-   RMSE misses 0.05), then run rig B through `tsp.metrics.relight_verdict`.
+1. Explain the gold-patch / wall-strip irradiance deficit: dump per-face `E` per light for those
+   282 faces and compare against the isolated Cycles renders (`out/calib/`). Suspects are the
+   one-sided normal cull on faces whose winding points away from the key, and the area-panel
+   penumbra filter. This is the only remaining material-level error above 3%.
+2. Re-run the albedo sweep once that is fixed; the prior strength will need re-selecting because
+   the data term on those faces finally carries information.
+3. Then the F1 verdict: `tsp.metrics.relight_verdict` with relight PSNR(B) vs novel-view PSNR(A),
+   albedo RMSE and normal angular error against the canonical GT.
 
 ## Layout
 
@@ -256,6 +349,7 @@ src/tsp/off_io.py       COFF/OFF reader, npz handoff, OBJ export, stats
 src/tsp/prune.py        geometric weld, components, boundary metrics, area-weighted pruning
 src/tsp/raster.py       CPU triangle rasteriser: projection, near clip, depth, barycentrics
 src/tsp/shade.py        Lambert + soft-shadow shading, light parsing, cube shadow maps
+src/tsp/albedo_prior.py mesh graph Laplacian prior for low-evidence albedo faces
 src/tsp/metrics.py      PSNR, SSIM, albedo RMSE, normal angular error
 src/tsp/config.py       paths from env with fallbacks
 blender/render_soup.py  F0: soup -> lit / albedo / normal / alpha-coverage renders
@@ -264,6 +358,7 @@ scripts/analyze_f0.py   F0 shading report
 scripts/analyze_coverage.py  holes, silhouette parts, faceting, before/after deltas
 scripts/validate_raster.py   rasteriser vs Blender albedo/normal passes, per view
 scripts/shade_validate.py    shaded GT albedo vs Cycles beauty, per view and rig
+scripts/solve_albedo.py      per-face albedo solve, lambda sweep, held-out relight
 blender/render_calib.py      one light at a time, for unit calibration
 scripts/smoke.sh        end-to-end check
 tests/                  unit tests for the IO, prune and metrics

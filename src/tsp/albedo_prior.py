@@ -1,0 +1,135 @@
+"""Per-face albedo prior for low-evidence faces.
+
+The linear solve ``a_f = pi * atb_f / (ata_f + ridge)`` is exact where ``ata_f``
+(summed squared irradiance) is large. Faces seen only at grazing angles or in
+shadow have ``ata_f ~ 0``: the ratio is noise amplified by ``1/ata_f`` and then
+clipped to [0,1], so those faces carry no real estimate — the 190-face failure
+band in rig A/B relight.
+
+Replace the global scalar ridge with a graph smoothness prior over the mesh:
+
+    min_a  sum_f w_f (a_f - a_obs_f)^2 + lam * sum_(f,g) in E (a_f - a_g)^2
+
+``w_f = ata_f`` (Fisher information, not pixel count: a face in shadow has
+pixels but no information), ``E`` = face pairs sharing an edge. ``lam = 0``
+degenerates to the current per-face solve; ``lam -> inf`` is pure diffusion
+from the observed faces. Both ends are wrong, so ``lam`` is chosen by the
+sweep in ``scripts/solve_albedo.py``, never hardcoded.
+
+numpy + scipy.sparse only. Faces in a component with no evidence at all are not
+interpolated (nothing to interpolate from); they take the observed median.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+from scipy.sparse import coo_matrix, csr_matrix, identity
+from scipy.sparse.linalg import factorized
+
+# relative ridge applied to zero-information rows so the operator stays
+# non-singular; it does not bias faces that have evidence
+NULL_RIDGE = 1e-9
+
+
+def face_adjacency(faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Unique face pairs sharing two vertices (an edge), i.e. real neighbours.
+
+    A triangle soup can be unwelded, so match on undirected vertex pairs rather
+    than vertex ids alone; diagonal-only contact is deliberately not an edge.
+    """
+    faces = np.asarray(faces)
+    n = faces.shape[0]
+    left = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+    left = np.sort(left, axis=1)
+    key = left[:, 0].astype(np.int64) * (int(left.max()) + 1) + left[:, 1]
+    owner = np.tile(np.arange(n), 3)
+    order = np.argsort(key, kind="stable")
+    key, owner = key[order], owner[order]
+    same = key[1:] == key[:-1]
+    a, b = owner[:-1][same], owner[1:][same]
+    keep = a != b
+    a, b = a[keep], b[keep]
+    lo, hi = np.minimum(a, b), np.maximum(a, b)
+    pairs = np.unique(lo.astype(np.int64) * n + hi, return_index=False)
+    return pairs // n, pairs % n
+
+
+def laplacian(n: int, i: np.ndarray, j: np.ndarray) -> csr_matrix:
+    """Graph Laplacian D - A with unit edge weights, symmetric."""
+    deg = np.bincount(np.r_[i, j], minlength=n).astype(np.float64)
+    rows = np.r_[i, j]
+    cols = np.r_[j, i]
+    vals = np.r_[-np.ones(len(i)), -np.ones(len(j))]
+    off = coo_matrix((vals, (rows, cols)), shape=(n, n)).tocsr()
+    return off + csr_matrix((deg, (np.arange(n), np.arange(n))), shape=(n, n))
+
+
+def solve(
+    ata: np.ndarray,
+    atb: np.ndarray,
+    edges: tuple[np.ndarray, np.ndarray],
+    lam: float,
+    ridge: float,
+) -> np.ndarray:
+    """Solve the prior-regularised per-face albedo, one channel at a time.
+
+    ``lam`` is in absolute information units; pass ``0`` for the plain solve.
+    Each channel needs its own diagonal because the evidence differs per
+    channel (a face can be seen with zero blue information and plenty of red).
+    Rows with no evidence contribute only smoothness, so a fully unobserved
+    connected component of the mesh is filled from its observed neighbours.
+    """
+    n, ch = ata.shape
+    L = laplacian(n, *edges) if lam > 0.0 else None
+    diag_idx = np.arange(n)
+    out = np.empty((n, ch), dtype=np.float64)
+    for c in range(ch):
+        w = ata[:, c]
+        a_obs = np.pi * atb[:, c] / np.maximum(w, 1e-12)
+        A = csr_matrix((w, (diag_idx, diag_idx)), shape=(n, n))
+        if L is not None:
+            A = A + lam * L
+        floor = NULL_RIDGE * float(np.median(w[w > 0])) if (w > 0).any() else NULL_RIDGE
+        A = A + floor * identity(n, format="csr")
+        out[:, c] = factorized(A.tocsc())(w * a_obs)
+    return out
+
+
+def components(faces: np.ndarray, edges: tuple[np.ndarray, np.ndarray]) -> np.ndarray:
+    """Face connected-component labels (union-find over the edge list)."""
+    n = faces.shape[0]
+    parent = np.arange(n)
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for a, b in zip(*edges):
+        ra, rb = find(int(a)), find(int(b))
+        if ra != rb:
+            parent[ra] = rb
+    roots = np.array([find(i) for i in range(n)])
+    _, label = np.unique(roots, return_inverse=True)
+    return label
+
+
+def fill_unobserved(
+    albedo: np.ndarray, ata: np.ndarray, faces: np.ndarray, edges
+) -> tuple[np.ndarray, dict]:
+    """Give components holding no evidence the observed median instead of 0.
+
+    The Laplacian solve returns ~0 for a component whose every row has w=0
+    (nothing pins it). Those faces were never seen, so no prior can recover
+    them; the honest value is the scene median, and the count is reported.
+    """
+    out = albedo.copy()
+    has_info = (ata > 0).any(axis=1)
+    label = components(faces, edges)
+    informed = np.zeros(label.max() + 1, dtype=bool)
+    np.logical_or.at(informed, label, has_info)
+    dead = ~informed[label]
+    med = np.median(out[has_info], axis=0) if has_info.any() else np.full(3, 0.5)
+    out[dead] = med
+    return out, {"unobserved_faces": int(dead.sum()), "median": np.round(med, 4).tolist()}
