@@ -1,0 +1,10 @@
+Metadata-Version: 2.4
+Name: tsp
+Version: 0.1.0
+Summary: Minimal probe for shaded triangle splatting
+Requires-Python: >=3.11
+Requires-Dist: numpy>=1.26
+Requires-Dist: pillow>=10
+Requires-Dist: scikit-image>=0.22
+Provides-Extra: dev
+Requires-Dist: pytest>=8; extra == "dev"

@@ -1,0 +1,12 @@
+README.md
+pyproject.toml
+src/tsp/__init__.py
+src/tsp/config.py
+src/tsp/metrics.py
+src/tsp/off_io.py
+src/tsp.egg-info/PKG-INFO
+src/tsp.egg-info/SOURCES.txt
+src/tsp.egg-info/dependency_links.txt
+src/tsp.egg-info/requires.txt
+src/tsp.egg-info/top_level.txt
+tests/test_off_io.py

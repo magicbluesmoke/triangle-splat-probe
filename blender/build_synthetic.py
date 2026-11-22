@@ -1,0 +1,396 @@
+"""F1 — generate the ground-truth scene, two light rigs and a camera set.
+
+Why a synthetic scene first: the probe must separate "wrong albedo" from "wrong shading", and that
+is only possible when ground-truth albedo and normals exist. Real captures are evaluation, not
+development.
+
+Outputs (under --out):
+  gt/<view>_A.png        beauty under rig A (training lighting)
+  gt/<view>_B.png        beauty under rig B (held-out lighting, never seen during fitting)
+  gt/<view>_albedo.png   flat albedo
+  gt/<view>_normal.png   world-space normals (RGB)
+  scene.npz              ground-truth-albedo triangle soup (also a valid F0 input)
+  cameras.json           per-view extrinsics/intrinsics
+  rigs.json              both light rigs in a portable form
+
+Usage:
+    blender --background --python blender/build_synthetic.py -- --out data/synthetic --views 24
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+from pathlib import Path
+
+import bpy
+import numpy as np
+from mathutils import Vector
+
+SRC = Path(__file__).resolve().parents[1] / "src"
+sys.path.insert(0, str(SRC))
+
+from tsp.off_io import TriangleSoup, save_npz  # noqa: E402
+
+ROOM = {"w": 3.6, "d": 3.6, "h": 2.6}
+
+# albedo in sRGB 0-255, roughness in 0-1
+MATERIALS = [
+    ("wall", (232, 228, 220), 0.85),
+    ("floor", (120, 96, 74), 0.55),
+    ("red", (196, 62, 52), 0.45),
+    ("blue", (48, 92, 176), 0.30),
+    ("green", (74, 140, 84), 0.70),
+    ("gold", (204, 164, 62), 0.20),
+    ("white", (240, 240, 236), 0.60),
+]
+
+
+def srgb_to_linear(c):
+    c = np.asarray(c, dtype=np.float64) / 255.0
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
+def make_material(name, rgb255, roughness):
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes["Principled BSDF"]
+    lin = srgb_to_linear(rgb255)
+    bsdf.inputs["Base Color"].default_value = (lin[0], lin[1], lin[2], 1.0)
+    bsdf.inputs["Roughness"].default_value = roughness
+    bsdf.inputs["Metallic"].default_value = 0.0
+    mat["albedo_srgb"] = list(rgb255)
+    mat["roughness"] = roughness
+    return mat
+
+
+def add_plane(name, size, location, rotation, mat):
+    bpy.ops.mesh.primitive_plane_add(size=size, location=location, rotation=rotation)
+    ob = bpy.context.active_object
+    ob.name = name
+    ob.data.materials.append(mat)
+    return ob
+
+
+def add_primitive(kind, location, scale, mat, **kw):
+    if kind == "sphere":
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=48, ring_count=24, radius=1.0, location=location)
+    elif kind == "cube":
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=location)
+    elif kind == "torus":
+        bpy.ops.mesh.primitive_torus_add(location=location, major_radius=1.0, minor_radius=0.35, major_segments=64, minor_segments=24)
+    elif kind == "cylinder":
+        bpy.ops.mesh.primitive_cylinder_add(vertices=48, radius=1.0, depth=2.0, location=location)
+    elif kind == "cone":
+        bpy.ops.mesh.primitive_cone_add(vertices=48, radius1=1.0, radius2=0.0, depth=2.0, location=location)
+    else:
+        raise ValueError(kind)
+    ob = bpy.context.active_object
+    ob.scale = scale
+    ob.data.materials.append(mat)
+    bpy.ops.object.shade_smooth() if kind in ("sphere", "torus", "cone", "cylinder") else bpy.ops.object.shade_flat()
+    return ob
+
+
+def build_room():
+    mats = {name: make_material(name, rgb, rough) for name, rgb, rough in MATERIALS}
+    w, d, h = ROOM["w"], ROOM["d"], ROOM["h"]
+    add_plane("floor", max(w, d) * 2, (0, 0, 0), (0, 0, 0), mats["floor"])
+    # open-top set: a ceiling would block the sun, which is the whole point of rig A
+    add_plane("wall_back", max(w, d) * 2, (0, d / 2, h / 2), (math.pi / 2, 0, 0), mats["wall"])
+    # no front wall: the camera films the set from outside the open side
+    add_plane("wall_left", max(w, d) * 2, (-w / 2, 0, h / 2), (math.pi / 2, 0, math.pi / 2), mats["wall"])
+    add_plane("wall_right", max(w, d) * 2, (w / 2, 0, h / 2), (math.pi / 2, 0, -math.pi / 2), mats["wall"])
+
+    objects = [
+        add_primitive("sphere", (-0.7, -0.2, 0.55), (0.55, 0.55, 0.55), mats["red"]),
+        add_primitive("cube", (0.55, 0.35, 0.35), (0.5, 0.5, 0.7), mats["blue"]),
+        add_primitive("torus", (0.0, -0.9, 0.8), (0.45, 0.45, 0.45), mats["green"]),
+        add_primitive("cylinder", (0.95, -0.55, 0.35), (0.28, 0.28, 0.35), mats["gold"]),
+        add_primitive("cone", (-0.95, 0.6, 0.45), (0.35, 0.35, 0.45), mats["white"]),
+    ]
+    return mat_mats(mats), objects
+
+
+def mat_mats(m):
+    return list(m.values())
+
+
+def clear_lights():
+    for ob in [o for o in bpy.data.objects if o.type == "LIGHT"]:
+        bpy.data.objects.remove(ob, do_unlink=True)
+
+
+def rig_a():
+    clear_lights()
+    sun = bpy.data.lights.new("sunA", type="SUN")
+    sun.energy = 4.0
+    sun.angle = math.radians(6.0)
+    ob = bpy.data.objects.new("sunA", sun)
+    ob.rotation_euler = (math.radians(52), 0.0, math.radians(35))
+    bpy.context.collection.objects.link(ob)
+
+    area = bpy.data.lights.new("fillA", type="AREA")
+    area.energy = 60.0
+    area.size = 2.0
+    area.color = (0.9, 0.95, 1.0)
+    ob2 = bpy.data.objects.new("fillA", area)
+    ob2.location = (-1.4, -1.0, 2.2)
+    ob2.rotation_euler = (Vector((0, 0, 0.6)) - Vector(ob2.location)).to_track_quat("-Z", "Y").to_euler()
+    bpy.context.collection.objects.link(ob2)
+    return {
+        "name": "A",
+        "lights": [
+            {"type": "SUN", "energy": 4.0, "rotation_deg": [52, 0, 35], "color": [1, 1, 1]},
+            {"type": "AREA", "energy": 60.0, "location": [-1.4, -1.0, 2.2], "size": 2.0, "color": [0.9, 0.95, 1.0]},
+        ],
+    }
+
+
+def rig_b():
+    clear_lights()
+    sun = bpy.data.lights.new("sunB", type="SUN")
+    sun.energy = 3.0
+    sun.angle = math.radians(2.0)
+    sun.color = (1.0, 0.86, 0.68)
+    ob = bpy.data.objects.new("sunB", sun)
+    ob.rotation_euler = (math.radians(28), 0, math.radians(-130))
+    bpy.context.collection.objects.link(ob)
+
+    lamp = bpy.data.lights.new("lampB", type="POINT")
+    lamp.energy = 90.0
+    lamp.color = (1.0, 0.72, 0.45)
+    lamp.shadow_soft_size = 0.25
+    ob2 = bpy.data.objects.new("lampB", lamp)
+    ob2.location = (1.1, 1.1, 0.9)
+    bpy.context.collection.objects.link(ob2)
+    return {
+        "name": "B",
+        "lights": [
+            {"type": "SUN", "energy": 3.0, "rotation_deg": [28, 0, -130], "color": [1.0, 0.86, 0.68]},
+            {"type": "POINT", "energy": 90.0, "location": [1.1, 1.1, 0.9], "radius": 0.25, "color": [1.0, 0.72, 0.45]},
+        ],
+    }
+
+
+def add_camera(az_deg, el_deg, dist, target=(0, 0, 0.9)):
+    data = bpy.data.cameras.new("cam")
+    data.lens = 28.0
+    cam = bpy.data.objects.new("cam", data)
+    az, el = math.radians(az_deg), math.radians(el_deg)
+    loc = Vector(
+        (
+            target[0] + dist * math.cos(el) * math.sin(az),
+            target[1] - dist * math.cos(el) * math.cos(az),
+            target[2] + dist * math.sin(el),
+        )
+    )
+    cam.location = loc
+    cam.rotation_euler = (Vector(target) - loc).to_track_quat("-Z", "Y").to_euler()
+    bpy.context.collection.objects.link(cam)
+    bpy.context.scene.camera = cam
+    return cam
+
+
+def setup_render(res, samples):
+    sc = bpy.context.scene
+    sc.render.engine = "CYCLES"
+    sc.cycles.device = "CPU"
+    sc.cycles.samples = samples
+    sc.cycles.use_adaptive_sampling = True
+    sc.cycles.use_denoising = True
+    sc.cycles.max_bounces = 4
+    sc.render.resolution_x, sc.render.resolution_y = res
+    sc.render.resolution_percentage = 100
+    sc.render.film_transparent = False
+    sc.render.image_settings.file_format = "PNG"
+    sc.render.image_settings.color_mode = "RGB"
+    sc.view_settings.view_transform = "Standard"
+    sc.view_settings.look = "None"
+
+
+def render_to(path):
+    bpy.context.scene.render.filepath = str(path)
+    bpy.ops.render.render(write_still=True)
+
+
+def flat_materials(kind):
+    """Emission materials that dump albedo or world normal without any lighting."""
+    out = []
+    for name, rgb, rough in MATERIALS:
+        mat = bpy.data.materials.new(f"{name}_{kind}")
+        mat.use_nodes = True
+        nt = mat.node_tree
+        nt.nodes.clear()
+        o = nt.nodes.new("ShaderNodeOutputMaterial")
+        emit = nt.nodes.new("ShaderNodeEmission")
+        if kind == "albedo":
+            lin = srgb_to_linear(rgb)
+            emit.inputs["Color"].default_value = (lin[0], lin[1], lin[2], 1.0)
+        else:
+            geo = nt.nodes.new("ShaderNodeNewGeometry")
+            mul = nt.nodes.new("ShaderNodeVectorMath")
+            mul.operation = "MULTIPLY"
+            mul.inputs[1].default_value = (0.5, 0.5, 0.5)
+            add = nt.nodes.new("ShaderNodeVectorMath")
+            add.operation = "ADD"
+            add.inputs[1].default_value = (0.5, 0.5, 0.5)
+            nt.links.new(geo.outputs["Normal"], mul.inputs[0])
+            nt.links.new(mul.outputs["Vector"], add.inputs[0])
+            nt.links.new(add.outputs["Vector"], emit.inputs["Color"])
+        nt.links.new(emit.outputs["Emission"], o.inputs["Surface"])
+        out.append(mat)
+    return out
+
+
+def swap_all_materials(kind):
+    """Replace every object's material slots with the flat pass material of the matching name."""
+    by_name = {name: m for name, m in zip([m[0] for m in MATERIALS], flat_materials(kind))}
+    swapped = 0
+    for ob in bpy.data.objects:
+        if ob.type != "MESH":
+            continue
+        for slot in ob.material_slots:
+            if slot.material is None:
+                continue
+            base = slot.material.name.split(".")[0]
+            for suffix in ("_albedo", "_normal"):
+                base = base.removesuffix(suffix)
+            if base in by_name:
+                slot.material = by_name[base]
+                swapped += 1
+    if swapped == 0:
+        raise RuntimeError(f"flat {kind} pass swapped no materials — names did not match")
+    return swapped
+
+
+def snapshot_materials():
+    """Record each object's material slots so a flat pass cannot leak into the next beauty render."""
+    return [
+        (ob, [slot.material for slot in ob.material_slots])
+        for ob in bpy.data.objects
+        if ob.type == "MESH"
+    ]
+
+
+def restore_materials(snapshot):
+    for ob, mats in snapshot:
+        for slot, mat in zip(ob.material_slots, mats):
+            slot.material = mat
+
+
+def export_soup(path: Path) -> dict:
+    """Export the whole scene as one triangle soup with ground-truth albedo colours."""
+    dg = bpy.context.evaluated_depsgraph_get()
+    verts, faces, colors = [], [], []
+    color_of = {m[0]: m[1] for m in MATERIALS}
+    for ob in bpy.data.objects:
+        if ob.type != "MESH":
+            continue
+        ev = ob.evaluated_get(dg)
+        me = ev.to_mesh()
+        me.calc_loop_triangles()
+        mw = ob.matrix_world
+        base = len(verts)
+        for v in me.vertices:
+            co = mw @ v.co
+            verts.append([co.x, co.y, co.z])
+        mat_name = ob.material_slots[0].material.name.split(".")[0] if ob.material_slots else "wall"
+        rgb = color_of.get(mat_name, (200, 200, 200))
+        for lt in me.loop_triangles:
+            faces.append([base + lt.vertices[0], base + lt.vertices[1], base + lt.vertices[2]])
+            colors.append([rgb[0], rgb[1], rgb[2], 255])
+        ev.to_mesh_clear()
+    soup = TriangleSoup(np.array(verts), np.array(faces), np.array(colors, dtype=np.uint8))
+    save_npz(soup, path)
+    return soup.stats()
+
+
+def main() -> int:
+    argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default="data/synthetic")
+    ap.add_argument("--views", type=int, default=24)
+    ap.add_argument("--res", default="640x480")
+    ap.add_argument("--samples", type=int, default=64)
+    ap.add_argument("--flat-samples", type=int, default=4)
+    ap.add_argument("--dist", type=float, default=2.6)
+    ap.add_argument("--both-rigs", action="store_true", default=True)
+    args = ap.parse_args(argv)
+
+    W, H = (int(x) for x in args.res.lower().split("x"))
+    out = Path(args.out)
+    (out / "gt").mkdir(parents=True, exist_ok=True)
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    _, objects = build_room()
+
+    world = bpy.data.worlds.new("W")
+    world.use_nodes = True
+    world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.03, 0.035, 0.04, 1.0)
+    world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.12
+    bpy.context.scene.world = world
+
+    scene_stats = export_soup(out / "scene.npz")
+
+    rigs = [rig_a(), rig_b()]
+    (out / "rigs.json").write_text(json.dumps(rigs, indent=2))
+
+    snap = snapshot_materials()
+    ambience = 0.12
+
+    setup_render((W, H), args.samples)
+    cameras = []
+    for i in range(args.views):
+        az = 360.0 * i / args.views
+        el = 8.0 + 10.0 * math.sin(math.radians(360.0 * i / args.views))
+        cam = add_camera(az, el, args.dist)
+        cam.data.clip_end = 100.0
+        name = f"v{i:03d}"
+        cameras.append(
+            {
+                "view": name,
+                "az": az,
+                "el": el,
+                "dist": args.dist,
+                "location": list(cam.location),
+                "rotation_euler": list(cam.rotation_euler),
+                "lens": cam.data.lens,
+            }
+        )
+
+        for rig in rigs:
+            # re-apply the rig (lights are cheap to rebuild, and it keeps state explicit)
+            rig_a() if rig["name"] == "A" else rig_b()
+            setup_render((W, H), args.samples)
+            render_to(out / "gt" / f"{name}_{rig['name']}.png")
+
+        # flat passes, lights off
+        clear_lights()
+        bpy.context.scene.world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.0
+        setup_render((W, H), args.flat_samples)
+        swap_all_materials("albedo")
+        render_to(out / "gt" / f"{name}_albedo.png")
+        swap_all_materials("normal")
+        render_to(out / "gt" / f"{name}_normal.png")
+
+        # restore real materials and ambience, or the next view renders as a flat pass
+        restore_materials(snap)
+        bpy.context.scene.world.node_tree.nodes["Background"].inputs["Strength"].default_value = ambience
+
+        bpy.data.objects.remove(cam, do_unlink=True)
+        print(f"TSP_VIEW {name} done", flush=True)
+
+    (out / "cameras.json").write_text(json.dumps(cameras, indent=2))
+    print(
+        "TSP_STATS "
+        + json.dumps({"out": str(out), "views": len(cameras), "res": [W, H], **scene_stats}),
+        flush=True,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
