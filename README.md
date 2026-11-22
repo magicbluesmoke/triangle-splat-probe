@@ -443,8 +443,12 @@ they track shadow shape, not the prior.
    30.41 dB median, with v011-v015 up 7.7-10.1 dB. Residual weak views after the swap:
    v022/v023 (~25 dB, direct-dominant) and v000/v001 (+0.4/+0.8 dB), to be looked at after the
    albedo re-sweep.
-2. Re-run the albedo sweep against `data/gt24_flat` and re-select `lambda`. The data term
-   changed class with the GT, so do not carry 1000 over without re-measuring.
+2. ~~Re-run the albedo sweep and re-select `lambda`~~ — **done 2026-11-22** on `gt24_flat`.
+   `lambda_rel = 1000` still wins on albedo (2.32% median, weak-190 0.86%) with relight 29.99 dB.
+   The sweep's other corner, `lambda_rel = 1e4`, buys relight 31.16 dB but costs albedo
+   (3.4% median, weak-190 3.2%); keep 1000 while albedo accuracy is the stated bottleneck.
+   Open sub-item: the prior is doing most of the work at high lambda — 2.3% is close to the
+   `lambda -> inf` fill, so check whether a lower lambda with a better weak-face prior beats it.
 3. ~~Run the F1 verdict~~ — **pass 2026-11-22** against `gt24_flat`: novel-view rig A 29.14 dB,
    held-out relight rig B 29.99 dB (relight is 0.84 dB *better* than novel), albedo RMSE 0.010
    (from the material aggregates; gate < 0.05), normal median error 0.5 deg (gate < 15).
