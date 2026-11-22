@@ -48,6 +48,17 @@ $BLENDER --background --python blender/build_synthetic.py -- \
   | grep -E "TSP_STATS|Error|Traceback" || true
 
 echo
+echo "== 3c. rasteriser vs Blender geometry passes (albedo + normal)"
+$PY scripts/validate_raster.py --gt data/soup_gt --out out/smoke_raster.json | tail -2
+$PY - <<'PYEOF'
+import json, sys
+s = json.load(open("out/smoke_raster.json"))["summary"]
+print("  ", s)
+if not s["pass"]:
+    sys.exit("rasteriser does not reproduce the GT geometry passes")
+PYEOF
+
+echo
 echo "== 4. verify artifacts"
 $PY - <<'EOF'
 import json, sys

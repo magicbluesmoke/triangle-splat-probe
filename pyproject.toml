@@ -11,6 +11,7 @@ dependencies = ["numpy>=1.26", "pillow>=10", "scikit-image>=0.22"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+fit = ["torch>=2.4"]  # CPU wheels are enough: the F1 scene is 5.6k triangles
 
 [tool.setuptools.packages.find]
 where = ["src"]

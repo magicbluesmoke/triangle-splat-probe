@@ -36,7 +36,7 @@ not albedo, so it cannot test relighting.
 
 Pipeline:
 
-1. `build_synthetic.py` — Blender scene, 6 materials with known albedo/roughness, 24 camera views,
+1. `build_synthetic.py` — Blender scene, 7 materials with known albedo/roughness, 24 camera views,
    two light rigs A (training) and B (held out), ground-truth albedo and normal renders.
 2. Train per-triangle albedo + roughness (no view-dependent colour, no SH) against rig A only.
 3. Render novel views under A and relit views under B; compare with ground truth.
@@ -52,7 +52,7 @@ Pass criteria:
 Fail signature: relight PSNR collapses while novel-view PSNR holds — that is baked lighting in the
 albedo, and it is the failure mode that would sink the whole idea.
 
-## Status (2026-11-21)
+## Status (2026-11-22)
 
 Scaffold is built and the pipeline is verified end to end on this host (Blender 4.5.16 LTS,
 Cycles CPU, no display server). What exists and runs:
@@ -62,17 +62,17 @@ Cycles CPU, no display server). What exists and runs:
 | COFF/OFF -> npz handoff + OBJ export | working, tested | `tsp.off_io selftest`, 800 verts / 400 faces round-trip |
 | F0 lit soup render (beauty/albedo/normal) | working | 2 views rendered, quantitative report generated |
 | F0 quantitative analyzer | working | N·L correlation 0.71, fitted light within 24 deg of the key |
-| F1 procedural GT scene (2 rigs, cameras, A/B) | working | `psnr(A,B)=9.98 dB`, `psnr(A,albedo)=14.75 dB` |
-| F1 soup-driven GT (`--soup`) | working | same triangles the probe will optimise |
+| F1 GT set: 24 views, 2 rigs, soup geometry | working | `data/gt24` (96 renders, 5.6 min Cycles CPU); `psnr(A,B)=10.33 dB`, `psnr(A,albedo)=13.39 dB` |
+| F1 CPU rasteriser (geometry pass) | working, 8 new tests | 24/24 views; albedo PSNR 34.4-55.4 dB, normal error 0.5 deg median |
 | Geometric prune + coverage metrics | working, 19 tests | `tsp.prune` CLI, `scripts/analyze_coverage.py` |
-| Metrics + verdict gate | working, 19 tests | `pytest -q` green |
-| Smoke harness with regression guards | working | `./scripts/smoke.sh` -> SMOKE OK |
+| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (27 tests) |
+| Smoke harness with regression guards | working | `./scripts/smoke.sh` -> SMOKE OK, includes raster validation |
 
-Measured on the synthetic set (480x270, 64 samples, Cycles CPU):
+Measured on the synthetic set (640x480, 64 samples, Cycles CPU):
 
 ```
-rig A vs rig B          9.98 dB   -> the two lighting conditions are genuinely different
-beauty vs albedo       14.75 dB   -> lighting is visible, not baked into the colour
+rig A vs rig B         10.33 dB   -> the two lighting conditions are genuinely different
+beauty vs albedo       13.39 dB   -> lighting is visible, not baked into the colour
 F0 N·L correlation      0.71      -> shading follows surface orientation
 F0 fitted light error   ~24 deg   -> recovered from the render alone; offset is the fill light
 F0 object coverage      20-23%    -> framable, not a speck
@@ -165,11 +165,39 @@ per-face radiance; the holes are genuine coverage gaps in the captured surface p
 boundary of an open room scan. The F0 verdict stands: a raw COFF soup is not game-ready opaque
 geometry, and geometric pruning does not change that.
 
+### Rasteriser: does a CPU pass reproduce the renderer?
+
+`src/tsp/raster.py` projects, near-plane clips, rasterises with a depth test and stores
+perspective-correct face barycentrics per pixel. Validated per view against Blender's own
+albedo and normal passes (`scripts/validate_raster.py` -> `out/raster_validate.json`):
+
+```
+24/24 views   albedo PSNR 34.4-55.4 dB (median 38.6)
+24/24 views   face-normal error 0.5 deg median, 2.0 deg p95
+raster time   0.20 s/view at 640x480, 5,582 faces
+```
+
+Two real defects were found by that validation, not by inspection:
+
+1. **Near-plane clipping was missing.** The floor and all three walls are single quads whose
+   vertices sit behind the camera; dropping any triangle with a vertex at `z <= near` deleted
+   the entire set (33% coverage). Clipped at `z >= 0.05` with Sutherland-Hodgman, fan
+   triangulated, original-triangle barycentrics carried through.
+2. **Barycentrics were negated for clockwise winding.** Negating all three components breaks
+   `w0+w1+w2 == 1`; the correct form divides by the signed determinant and never flips. This
+   produced zero-pixel triangles on roughly half the faces.
+
+And one defect in the ground truth itself: with `ROOM` 3.6 and `--dist 2.6`, cameras at
+`az` 45-135 deg stood **outside** the side walls and filmed their exterior, so 13 of 24 views
+were flat-wall images that matched trivially. `ROOM` is now 5.2, and `build_synthetic.py`
+raises if a camera leaves the set, so this cannot recur silently.
+
 ## Known gaps
 
-- **No differentiable rasteriser yet.** That is the second half of F1: fit per-triangle
-  albedo/roughness against rig A, then evaluate under rig B. ~400 lines of plain PyTorch
-  (project, SDF window, depth sort, composite) because no CUDA path exists on this GPU.
+- **Shading is not wired yet.** The rasteriser returns visibility, depth and barycentrics; the
+  Lambert/GGX composite, soft-shadow sampling (sun 6 deg, area 2.0 m, point radius 0.25) and the
+  rig-A albedo solve are the next step, then rig-B evaluation. The geometry pass is the
+  instrument; nothing has been fitted through it yet.
 - **Raw COFF has no shared vertices.** Every triangle is written with its own three vertices, so
   connectivity only exists after a geometric weld; `tsp.prune` welds at a stated tolerance and the
   pruning result is insensitive to it at the area levels used here. Opacity is lost in the export,
@@ -179,20 +207,24 @@ geometry, and geometric pruning does not change that.
 
 ## Next actions
 
-1. Write the PyTorch SDF-window rasteriser and the rig-A fitting loop.
-2. Run the rig-B evaluation, apply `tsp.metrics.relight_verdict`, record the go/no-go.
+1. Shade the rasterised G-buffer: per-face albedo x soft-shadowed N.L per rig, calibrated
+   against `gt24/gt/*_A.png`.
+2. Solve per-face albedo under rig A (diffuse-only closed form first; add GGX only if albedo
+   RMSE misses 0.05), then run rig B through `tsp.metrics.relight_verdict`.
 
 ## Layout
 
 ```
 src/tsp/off_io.py       COFF/OFF reader, npz handoff, OBJ export, stats
 src/tsp/prune.py        geometric weld, components, boundary metrics, area-weighted pruning
+src/tsp/raster.py       CPU triangle rasteriser: projection, near clip, depth, barycentrics
 src/tsp/metrics.py      PSNR, SSIM, albedo RMSE, normal angular error
 src/tsp/config.py       paths from env with fallbacks
 blender/render_soup.py  F0: soup -> lit / albedo / normal / alpha-coverage renders
 blender/build_synthetic.py  F1: ground-truth scene, rigs, views
 scripts/analyze_f0.py   F0 shading report
 scripts/analyze_coverage.py  holes, silhouette parts, faceting, before/after deltas
+scripts/validate_raster.py   rasteriser vs Blender albedo/normal passes, per view
 scripts/smoke.sh        end-to-end check
 tests/                  unit tests for the IO, prune and metrics
 ```
@@ -200,7 +232,9 @@ tests/                  unit tests for the IO, prune and metrics
 ## Environment
 
 Blender 4.5.16 LTS at `$BLENDER_BIN` (default `~/.local/share/blender/blender`).
-Python venv `.venv` (3.11) with numpy, pillow, scikit-image via `uv`.
+Python venv `.venv` (3.11) with numpy, pillow, scikit-image via `uv`, plus `torch` CPU
+(`uv pip install --python .venv/bin/python torch --index-url https://download.pytorch.org/whl/cpu`).
+No ROCm: the F1 scene is 5,582 triangles, so CPU is the cheap path.
 
 ## Run
 

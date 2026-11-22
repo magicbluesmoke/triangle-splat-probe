@@ -34,7 +34,7 @@ sys.path.insert(0, str(SRC))
 
 from tsp.off_io import TriangleSoup, save_npz  # noqa: E402
 
-ROOM = {"w": 3.6, "d": 3.6, "h": 2.6}
+ROOM = {"w": 5.2, "d": 5.2, "h": 2.6}
 
 # albedo in sRGB 0-255, roughness in 0-1
 MATERIALS = [
@@ -423,6 +423,18 @@ def main() -> int:
         el = 8.0 + 10.0 * math.sin(math.radians(360.0 * i / args.views))
         cam = add_camera(az, el, args.dist)
         cam.data.clip_end = 100.0
+        # A camera outside the set wall films the wall's exterior and silently
+        # ruins the GT (it happened: dist 2.6 with walls at +-1.8).
+        half_w, half_d = ROOM["w"] / 2.0, ROOM["d"] / 2.0
+        if abs(cam.location.x) > half_w or cam.location.y > half_d:
+            msg = (
+                f"camera {i} at {tuple(round(v, 2) for v in cam.location)} is outside the "
+                f"set walls (half extents {half_w}/{half_d}, open front); reduce --dist"
+            )
+            if soup_mode:
+                print(f"TSP_WARN {msg}", flush=True)
+            else:
+                raise RuntimeError(msg)
         name = f"v{i:03d}"
         cameras.append(
             {
