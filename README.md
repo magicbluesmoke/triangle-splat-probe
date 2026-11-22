@@ -299,7 +299,8 @@ v016-v019  +0.06 .. +2.49 dB
 v020-v023  -0.34 .. -1.58 dB
 ```
 
-The model is direct-only while the GT is a full Cycles render, so any view whose visible
+The model is direct-only while the GT is a Cycles render that still carries indirect
+transport, so any view whose visible
 surfaces are mostly in shadow needs indirect light to match. The leak supplied a few percent of
 it by accident. Removing the leak is still the right call — it is why the gold albedo recovers
 at all (see below) — but it makes the missing indirect term the next honest gap rather than a
@@ -310,9 +311,12 @@ model cannot reproduce. `GT_MANIFEST.json` therefore makes **`data/gt24_lambert`
 (`build_synthetic.py --no-specular`) and keeps `data/gt24` as a report-only stress set: a GT is
 only a fair target if the model could reproduce it in principle.
 
-The GT is rendered with `max_bounces = 0` and world strength 0: global
-illumination would otherwise be absorbed into the fitted albedo and the probe would
-measure the wrong thing.
+The GT is rendered with `max_bounces = 0` and world strength 0, intended as direct-only:
+global illumination would otherwise be absorbed into the fitted albedo and the probe would
+measure the wrong thing. That intent is not achieved. Measured on `data/gt24_lambert`,
+pixels where the analytic model's direct irradiance is < 1e-6 still carry 0.006-0.022
+linear radiance, and the shortfall is what the Next actions item 1 has to close. Treat the
+GT as direct + one effective bounce, not direct-only.
 
 ### Albedo solve and the low-evidence prior
 
@@ -423,6 +427,13 @@ the missing indirect term, not the prior.
    (fit on the shadowed pixels of the isolated views), then a single-bounce irradiance cache if
    the constant is not enough. Gate: recover the 0.4-5.4 dB lost on v011-v015 and v020-v023
    while holding the direct-dominant views, and pull gold under 15% face error.
+   Status 2026-11-22: the constant family is tested and is not enough. With a view-split fit
+   (`scripts/ambient_const.py`, `out/ambient_families.json`, `out/ambient_gate_sweep.json`,
+   `out/ambient_darkfill_sweep.json`), rig A const recovers only v011-v015 (+0.45..+1.18 dB),
+   leaves v020-v023 flat or slightly down, and rig B const costs 1.4-4.4 dB on its brightest
+   views (v015-v021). Occlusion-gated and direct-threshold-gated variants trade the gains away
+   for smaller losses. The residual is spatially varying per face, which is why a global term
+   cannot hold the gate: the next step is the single-bounce cache, not another scalar.
 2. Re-run the albedo sweep after that; `lambda` will need re-selecting again because the data
    term on the shadowed faces changes. Do not carry 1000 over without re-measuring.
 3. Then the F1 verdict: `tsp.metrics.relight_verdict` with relight PSNR(B) vs novel-view PSNR(A),

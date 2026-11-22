@@ -407,7 +407,9 @@ def area_irradiance(
             acc += e[:, None] * light["color"][None, :]
             vis_acc += vis
             count += 1
-    return acc / count
+    # visibility is returned separately so an ambient term can be gated on how
+    # much of the emitter each point actually sees
+    return acc / count, vis_acc / count
 
 
 def shade_view(
@@ -424,7 +426,8 @@ def shade_view(
 
     albedo: (F,3) linear per-face albedo. Returns linear RGB (H,W,3) and the
     per-light irradiance terms used by the albedo solve. `mode` selects the
-    two-sided convention (see lambert_cosine).
+    two-sided convention (see lambert_cosine). Each term also carries the
+    emitter visibility it was scaled by, for ambient-term calibration.
     """
     rast = rasterize(verts, faces, cam, res)
     fid = rast["face_id"]
@@ -447,8 +450,9 @@ def shade_view(
         if lt["kind"] == "AREA":
             # proper rectangle sampling: the center-only point approximation is
             # wrong for a 2 m emitter that subtends a large solid angle
-            e = AREA_GAIN * area_irradiance(P, N, lt, verts, faces, centre, radius, res, n_samples)
-            terms.append({"light": "AREA", "E": e})
+            e, v_area = area_irradiance(P, N, lt, verts, faces, centre, radius, res, n_samples)
+            e = AREA_GAIN * e
+            terms.append({"light": "AREA", "E": e, "vis": v_area})
             img[mask] += (albedo[fid[mask]] / math.pi) * e
             continue
         vis = visibility(verts, faces, P, lt, centre, radius, res, n_samples)
@@ -468,7 +472,7 @@ def shade_view(
         # scripts/score_calib.py. Default stays "abs" until the fit says otherwise.
         n_dot_l = lambert_cosine(N, L, V, lt["kind"], mode)
         e = (atten * n_dot_l * vis)[:, None] * lt["color"][None, :]
-        terms.append({"light": lt["kind"], "E": e})
+        terms.append({"light": lt["kind"], "E": e, "vis": vis})
         img[mask] += (albedo[fid[mask]] / math.pi) * e
 
     return {"rgb": img, "mask": mask, "face_id": fid, "terms": terms, "depth": rast["depth"]}
