@@ -35,14 +35,17 @@ def main() -> int:
     cam.data.clip_end = 100.0
     bs.setup_render((640, 480), 64)
 
-    for rig_name, rig_fn in (("A", bs.rig_a), ("B", bs.rig_b)):
-        for idx, label in ((0, "key"), (1, "fill")):
+    # Keep lights by name: bpy.data.objects is sorted alphabetically, so indexing
+    # it by creation order silently swaps key/fill (it did: fillA came first).
+    for rig_name, rig_fn, names in (
+        ("A", bs.rig_a, {"key": "sunA", "fill": "fillA"}),
+        ("B", bs.rig_b, {"key": "sunB", "fill": "lampB"}),
+    ):
+        for label, light_name in names.items():
             rig_fn()
-            lights = [o for o in bpy.data.objects if o.type == "LIGHT"]
-            keep = lights[idx]
-            for ob in lights:
-                if ob is not keep:
-                    bpy.data.objects.remove(ob, do_unlink=True)
+            keep = bpy.data.objects[light_name]
+            for ob in [o for o in bpy.data.objects if o.type == "LIGHT" and o is not keep]:
+                bpy.data.objects.remove(ob, do_unlink=True)
             print(f"TSP_CALIB {rig_name} {label} {keep.name} {keep.data.type}", flush=True)
             bs.render_to(OUT / f"{rig_name}_{label}.png")
     return 0

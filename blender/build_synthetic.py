@@ -32,9 +32,15 @@ from mathutils import Vector
 SRC = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC))
 
-from tsp.off_io import TriangleSoup, save_npz  # noqa: E402
+from tsp.off_io import TriangleSoup, save_npz
 
 ROOM = {"w": 5.2, "d": 5.2, "h": 2.6}
+
+# Dielectric specular level of the Principled BSDF. The probe's shading model is
+# pure Lambertian, so a specular lobe in the GT shows up as a Fresnel rim the
+# analytic model cannot reproduce (6x error at grazing incidence). Zero it for
+# a GT that matches the probe's premise.
+SPECULAR_IOR = 0.5
 
 # albedo in sRGB 0-255, roughness in 0-1
 MATERIALS = [
@@ -61,6 +67,7 @@ def make_material(name, rgb255, roughness):
     bsdf.inputs["Base Color"].default_value = (lin[0], lin[1], lin[2], 1.0)
     bsdf.inputs["Roughness"].default_value = roughness
     bsdf.inputs["Metallic"].default_value = 0.0
+    bsdf.inputs["Specular IOR Level"].default_value = SPECULAR_IOR
     mat["albedo_srgb"] = list(rgb255)
     mat["roughness"] = roughness
     return mat
@@ -143,7 +150,7 @@ def rig_a():
     return {
         "name": "A",
         "lights": [
-            {"type": "SUN", "energy": 4.0, "rotation_deg": [52, 0, 35], "color": [1, 1, 1]},
+            {"type": "SUN", "energy": 4.0, "rotation_deg": [52, 0, 35], "color": [1, 1, 1], "angle_deg": 6.0},
             {"type": "AREA", "energy": 60.0, "location": [-1.4, -1.0, 2.2], "size": 2.0, "color": [0.9, 0.95, 1.0]},
         ],
     }
@@ -169,7 +176,7 @@ def rig_b():
     return {
         "name": "B",
         "lights": [
-            {"type": "SUN", "energy": 3.0, "rotation_deg": [28, 0, -130], "color": [1.0, 0.86, 0.68]},
+            {"type": "SUN", "energy": 3.0, "rotation_deg": [28, 0, -130], "color": [1.0, 0.86, 0.68], "angle_deg": 2.0},
             {"type": "POINT", "energy": 90.0, "location": [1.1, 1.1, 0.9], "radius": 0.25, "color": [1.0, 0.72, 0.45]},
         ],
     }
@@ -314,6 +321,7 @@ def build_from_soup(npz_path: Path):
     vcol.layer_name = "Col"
     bsdf.inputs["Roughness"].default_value = 0.6
     bsdf.inputs["Metallic"].default_value = 0.0
+    bsdf.inputs["Specular IOR Level"].default_value = SPECULAR_IOR
     nt.links.new(vcol.outputs["Color"], bsdf.inputs["Base Color"])
     nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
     obj.data.materials.append(mat)
@@ -382,6 +390,8 @@ def main() -> int:
     ap.add_argument("--samples", type=int, default=64)
     ap.add_argument("--flat-samples", type=int, default=4)
     ap.add_argument("--dist", type=float, default=2.6)
+    ap.add_argument("--no-specular", action="store_true", help="zero the Principled specular lobe (Lambertian GT)")
+    ap.add_argument("--only-view", type=int, default=None, help="render just this view index (debug)")
     ap.add_argument("--both-rigs", action="store_true", default=True)
     ap.add_argument(
         "--soup",
@@ -389,6 +399,9 @@ def main() -> int:
         help="render an existing .npz soup instead of the procedural room; GT and probe then share geometry",
     )
     args = ap.parse_args(argv)
+    if args.no_specular:
+        global SPECULAR_IOR
+        SPECULAR_IOR = 0.0
 
     W, H = (int(x) for x in args.res.lower().split("x"))
     out = Path(args.out)
@@ -402,7 +415,7 @@ def main() -> int:
         scene_stats = {"soup": str(args.soup), "faces": len(soup_obj.data.polygons)}
         (out / "scene.npz").write_bytes(Path(args.soup).read_bytes())
     else:
-        _, objects = build_room()
+        build_room()
 
     world = bpy.data.worlds.new("W")
     world.use_nodes = True
@@ -449,6 +462,10 @@ def main() -> int:
                 "lens": cam.data.lens,
             }
         )
+
+        if args.only_view is not None and i != args.only_view:
+            bpy.data.objects.remove(cam, do_unlink=True)
+            continue
 
         for rig in rigs:
             # re-apply the rig (lights are cheap to rebuild, and it keeps state explicit)

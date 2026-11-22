@@ -27,6 +27,7 @@ def main() -> int:
     ap.add_argument("--out", default="out/shade_validate.json")
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--samples", type=int, default=4)
+    ap.add_argument("--mode", default="one_sided", choices=("abs", "one_sided", "two_sided"))
     args = ap.parse_args()
 
     gt = Path(args.gt)
@@ -44,7 +45,7 @@ def main() -> int:
             ref = np.asarray(Image.open(gt / "gt" / f"{view}_{name}.png").convert("RGB")) / 255.0
             res = (ref.shape[1], ref.shape[0])
             t0 = time.time()
-            out = shade_view(verts, faces, cam, rigs[name], res, albedo, args.samples)
+            out = shade_view(verts, faces, cam, rigs[name], res, albedo, args.samples, mode=args.mode)
             pred = np.zeros_like(ref)
             pred[out["mask"]] = encode_srgb(out["rgb"][out["mask"]])
             dt = time.time() - t0

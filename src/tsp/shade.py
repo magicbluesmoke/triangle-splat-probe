@@ -17,17 +17,26 @@ from __future__ import annotations
 import math
 
 import numpy as np
+from scipy.ndimage import maximum_filter
 
 from tsp.raster import camera_rays, corner_normals, rasterize
 
 # Blender unit calibration, fitted once on view v000 against Cycles direct-only
 # renders and then held fixed for every other view (see scripts/shade_validate.py).
-SUN_GAIN = 1.0
-AREA_GAIN = 1.0
-POINT_GAIN = 1.0
+# Fitted on the isolated per-light renders at v000 (scripts/score_calib.py),
+# one_sided convention. All three are near 1.0, i.e. the Blender light units map
+# onto the analytic model directly; the residuals are shadow-edge error.
+SUN_GAIN = 0.953
+AREA_GAIN = 1.020
+POINT_GAIN = 0.984
 
 # Representative occluder-to-receiver distance for the sun's angular radius.
 SUN_PENUMBRA_M = 0.5
+
+# Shadow-map depth bias as a fraction of the scene radius. Too large detaches
+# the shadow from the occluder and shifts every edge.
+SUN_BIAS_FRAC = 0.005
+SUN_SHADOW_MULT = 2
 
 
 def scene_bounds(verts: np.ndarray) -> tuple[np.ndarray, float]:
@@ -76,12 +85,18 @@ def parse_lights(rig: dict) -> list[dict]:
                 "radius": float(lt.get("radius", 0.0)),
             })
         elif kind == "AREA":
+            pos = np.asarray(lt["location"], dtype=np.float64)
+            target = np.asarray(lt.get("target", [0.0, 0.0, 0.6]), dtype=np.float64)
+            normal = target - pos
+            normal /= np.linalg.norm(normal)
             out.append({
                 "kind": "AREA",
-                "pos": np.asarray(lt["location"], dtype=np.float64),
+                "pos": pos,
                 "power": power,
                 "color": color,
                 "size": float(lt.get("size", 1.0)),
+                "normal": normal,
+                "target": target,
             })
         else:
             raise ValueError(f"unsupported light type {kind}")
@@ -143,7 +158,9 @@ def _jitter(light: dict, centre: np.ndarray, radius: float, n: int) -> np.ndarra
         return np.zeros((1, 3))
     if light["kind"] == "SUN":
         d = light["dir"]
-        r = SUN_PENUMBRA_M * math.tan(math.radians(light["angle_deg"]))
+        # Blender's sun.angle is the angular *diameter*; the penumbra radius at
+        # distance d is d * tan(angle/2), not d * tan(angle).
+        r = SUN_PENUMBRA_M * math.tan(math.radians(0.5 * light["angle_deg"]))
     elif light["kind"] == "AREA":
         d = centre - light["pos"]
         d = d / np.linalg.norm(d)
@@ -170,13 +187,19 @@ CUBE_AXES = [
 
 def cube_shadow_maps(verts, faces, light, res):
     """Six 90-degree depth maps for a point light (a single frustum misses most
-    of a room that surrounds the lamp)."""
+    of a room that surrounds the lamp).
+
+    The faces must be square: a 640x480 face with an 18 mm lens covers 90 deg
+    horizontally but only 73.7 deg vertically, so a room that surrounds the lamp
+    falls outside the face and reads as shadowed.
+    """
+    n = max(res)
     cams, depths = [], []
     for ax in CUBE_AXES:
         origin = light["pos"]
         cam = _look_at_cam(origin, origin + np.asarray(ax), 18.0)  # 90 deg FOV
         cams.append(cam)
-        depths.append(rasterize(verts, faces, cam, res)["depth"])
+        depths.append(rasterize(verts, faces, cam, (n, n))["depth"])
     return cams, depths
 
 
@@ -185,24 +208,27 @@ def cube_lit(P: np.ndarray, light: dict, cams, depths, res, bias: float) -> np.n
     axis = np.argmax(np.abs(d), axis=1)
     sign = np.take_along_axis(d, axis[:, None], axis=1)[:, 0] > 0
     face = 2 * axis + np.where(sign, 0, 1)
+    n = max(res)  # cube maps are square; project in their own pixel space
     lit = np.ones(P.shape[0], dtype=bool)
     finite = np.ones(P.shape[0], dtype=bool)
     for f in range(6):
         sel = face == f
         if not sel.any():
             continue
-        u, v, zq = project_points(P[sel], cams[f], res)
+        u, v, zq = project_points(P[sel], cams[f], (n, n))
         fin = np.isfinite(u) & np.isfinite(v)
-        uu = np.where(fin, u, -1.0)
-        vv = np.where(fin, v, -1.0)
-        ui = np.clip(np.round(uu), 0, res[0] - 1).astype(np.int64)
-        vi = np.clip(np.round(vv), 0, res[1] - 1).astype(np.int64)
+        # outside the face frustum is assumed lit: clamping to the border would
+        # compare against an unrelated depth and shadow most of the room
+        inside = fin & (u >= 0) & (u < n) & (v >= 0) & (v < n)
+        uu = np.where(inside, u, -1.0)
+        vv = np.where(inside, v, -1.0)
+        ui = np.clip(np.floor(uu), 0, n - 1).astype(np.int64)
+        vi = np.clip(np.floor(vv), 0, n - 1).astype(np.int64)
         dmap = depths[f][vi, ui]
         sub = (~np.isfinite(dmap)) | (zq <= dmap + bias)
-        lit_sub = fin & sub
+        lit_sub = fin & (~inside | sub)
         lit[np.flatnonzero(sel)] = lit_sub
-        fin_sub = fin
-        finite[np.flatnonzero(sel)] = fin_sub
+        finite[np.flatnonzero(sel)] = fin
     return finite & lit
 
 
@@ -218,33 +244,140 @@ def visibility(
 ) -> np.ndarray:
     """Fraction of light samples that see each point (soft shadow term)."""
     offsets = _jitter(light, centre, radius, n_samples)
-    bias = 0.01 * radius if light["kind"] == "SUN" else 0.002 * float(
+    bias = SUN_BIAS_FRAC * radius if light["kind"] == "SUN" else 0.002 * float(
         np.linalg.norm(centre - light["pos"])
     )
     if light["kind"] == "POINT":
-        cams, depths = cube_shadow_maps(verts, faces, light, res)
+        # Sample the emitter sphere and rebuild the cube map from each sample.
+        # Jittering the receiver by the sphere radius punches sample points
+        # through surfaces and halves the light (measured 0.5x).
+        r = max(float(light.get("radius", 0.0)), 0.02)
+        n = max(int(n_samples), 1)
+        i = np.arange(n) + 0.5
+        phi = np.arccos(1.0 - 2.0 * i / n)
+        theta = math.pi * (1.0 + 5.0**0.5) * i
+        offs = np.stack(
+            [np.cos(theta) * np.sin(phi), np.sin(theta) * np.sin(phi), np.cos(phi)], axis=1
+        ) * r
         vis = np.zeros(P.shape[0], dtype=np.float32)
-        for off in offsets:
-            vis += cube_lit(P + off, light, cams, depths, res, bias).astype(np.float32)
-        return vis / float(len(offsets))
+        for off in offs:
+            light_s = {**light, "pos": light["pos"] + off}
+            cams, depths = cube_shadow_maps(verts, faces, light_s, res)
+            b = 0.002 * float(np.linalg.norm(centre - light_s["pos"]))
+            vis += cube_lit(P, light_s, cams, depths, res, b).astype(np.float32)
+        return vis / float(len(offs))
 
-    cam = light_camera(light, centre, radius, res)
-    depth = rasterize(verts, faces, cam, res)["depth"]
+    # A single sun shadow map covers the whole set; render it at 2x the image
+    # resolution so curved-surface shadow edges are not quantised to ~7 mm.
+    sres = (SUN_SHADOW_MULT * res[0], SUN_SHADOW_MULT * res[1]) if light["kind"] == "SUN" else res
+    cam = light_camera(light, centre, radius, sres)
+    depth = rasterize(verts, faces, cam, sres)["depth"]
     vis = np.zeros(P.shape[0], dtype=np.float32)
     for off in offsets:
-        u, v, zq = project_points(P + off, cam, res)
+        u, v, zq = project_points(P + off, cam, sres)
         finite = np.isfinite(u) & np.isfinite(v)
         u = np.where(finite, u, -1.0)
         v = np.where(finite, v, -1.0)
-        ui = np.clip(np.round(u), 0, res[0] - 1)
-        vi = np.clip(np.round(v), 0, res[1] - 1)
+        ui = np.clip(np.floor(u), 0, sres[0] - 1)
+        vi = np.clip(np.floor(v), 0, sres[1] - 1)
         dmap = depth[vi.astype(np.int64), ui.astype(np.int64)]
-        inside = finite & (u >= 0) & (u < res[0]) & (v >= 0) & (v < res[1])
+        inside = finite & (u >= 0) & (u < sres[0]) & (v >= 0) & (v < sres[1])
         lit = (~np.isfinite(dmap)) | (zq <= dmap + bias)
         # outside the shadow map is assumed lit; otherwise coverage gaps read as
         # shadow, which silently darkens the whole pass
         vis += (finite & (~inside | lit)).astype(np.float32)
     return vis / float(len(offsets))
+
+
+def lambert_cosine(
+    N: np.ndarray, L: np.ndarray, V: np.ndarray, kind: str, mode: str = "abs"
+) -> np.ndarray:
+    """Cosine term for one light, with the two-sided convention selectable.
+
+    Blender's SUN direction points along light propagation, while POINT/AREA L
+    points from the surface toward the light. Normalise to "surface to light"
+    first, then:
+      abs       |cos|: two-sided but sign-agnostic, so it lights backfaces
+      one_sided max(cos, 0) on the geometric normal
+      two_sided flip the normal toward the viewer, then max(cos, 0)
+    """
+    cos = -(N * L).sum(1) if kind == "SUN" else (N * L).sum(1)
+    if mode == "abs":
+        return np.abs(cos)
+    if mode == "one_sided":
+        return np.maximum(cos, 0.0)
+    if mode == "two_sided":
+        s = np.sign((N * V).sum(1))
+        s[s == 0.0] = 1.0
+        return np.maximum(cos * s, 0.0)
+    raise ValueError(f"unknown lambert mode {mode}")
+
+
+def area_irradiance(
+    P: np.ndarray,
+    N: np.ndarray,
+    light: dict,
+    verts: np.ndarray,
+    faces: np.ndarray,
+    centre: np.ndarray,
+    radius: float,
+    res: tuple[int, int],
+    n_samples: int,
+) -> np.ndarray:
+    """Irradiance from a rectangular area emitter, sampled over its surface.
+
+    A one-sided Lambertian emitter of power P over area A has radiance P/(pi*A);
+    the irradiance at a receiver is L_e * A * cos_s * cos_l / d^2, i.e.
+    P/pi * cos_s * cos_l / d^2 per sample. Evaluating the center only is wrong
+    for a 2 m emitter, which subtends a large solid angle.
+    """
+    n = light["normal"]
+    up = np.array([0.0, 0.0, 1.0])
+    if abs(float(n @ up)) > 0.95:
+        up = np.array([0.0, 1.0, 0.0])
+    e1 = np.cross(n, up)
+    e1 /= np.linalg.norm(e1)
+    e2 = np.cross(n, e1)
+    k = max(1, math.ceil(math.sqrt(n_samples)))
+    step = light["size"] / k
+    W = res[0]
+    acc = np.zeros((P.shape[0], 3), dtype=np.float64)
+    vis_acc = np.zeros(P.shape[0], dtype=np.float64)
+    count = 0
+    for a in range(k):
+        for b in range(k):
+            Q = light["pos"] + e1 * ((a + 0.5) * step - 0.5 * light["size"]) + e2 * (
+                (b + 0.5) * step - 0.5 * light["size"]
+            )
+            vec = Q - P
+            d2 = np.maximum(np.einsum("ij,ij->i", vec, vec), 1e-6)
+            L = vec / np.sqrt(d2)[:, None]
+            cos_s = np.maximum(np.einsum("ij,ij->i", N, L), 0.0)
+            cos_l = np.maximum(-np.einsum("ij,ij->i", L, np.broadcast_to(n, L.shape)), 0.0)
+
+            dist = max(float(np.linalg.norm(centre - Q)), 1e-3)
+            focal = 0.62 * W * dist / (2.0 * radius)
+            cam = _look_at_cam(Q, centre, focal * 36.0 / W)
+            depth = rasterize(verts, faces, cam, res)["depth"]
+            u, v, zq = project_points(P, cam, res)
+            finite = np.isfinite(u) & np.isfinite(v)
+            inside = finite & (u >= 0) & (u < res[0]) & (v >= 0) & (v < res[1])
+            uu = np.where(inside, u, -1.0)
+            vv = np.where(inside, v, -1.0)
+            ui = np.clip(np.floor(uu), 0, res[0] - 1).astype(np.int64)
+            vi = np.clip(np.floor(vv), 0, res[1] - 1).astype(np.int64)
+            # Shadow map is coarse (one map over a 140-degree FOV): a receiver
+            # can land a pixel away from its true depth, so compare against the
+            # farthest depth in a 3x3 neighbourhood instead of one texel.
+            dmap = maximum_filter(depth, size=3, mode="nearest")[vi, ui]
+            bias = 0.004 * dist
+            lit = (~np.isfinite(dmap)) | (zq <= dmap + bias)
+            vis = finite & (~inside | lit)
+            e = (light["power"] / math.pi) * cos_s * cos_l / d2 * vis
+            acc += e[:, None] * light["color"][None, :]
+            vis_acc += vis
+            count += 1
+    return acc / count
 
 
 def shade_view(
@@ -255,11 +388,13 @@ def shade_view(
     res: tuple[int, int],
     albedo: np.ndarray,
     n_samples: int = 16,
+    mode: str = "abs",
 ) -> dict:
     """Evaluate one rig through the rasterised G-buffer.
 
     albedo: (F,3) linear per-face albedo. Returns linear RGB (H,W,3) and the
-    per-light irradiance terms used by the albedo solve.
+    per-light irradiance terms used by the albedo solve. `mode` selects the
+    two-sided convention (see lambert_cosine).
     """
     rast = rasterize(verts, faces, cam, res)
     fid = rast["face_id"]
@@ -274,9 +409,18 @@ def shade_view(
     cn = corner_normals(verts, faces)
     N = np.einsum("mk,mkj->mj", b, cn[fid[mask]])
     N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12)
+    V = np.asarray(cam["location"], dtype=np.float64)[None, :] - P
+    V /= np.maximum(np.linalg.norm(V, axis=1, keepdims=True), 1e-12)
 
     terms = []
     for lt in parse_lights(rig):
+        if lt["kind"] == "AREA":
+            # proper rectangle sampling: the center-only point approximation is
+            # wrong for a 2 m emitter that subtends a large solid angle
+            e = AREA_GAIN * area_irradiance(P, N, lt, verts, faces, centre, radius, res, n_samples)
+            terms.append({"light": "AREA", "E": e})
+            img[mask] += (albedo[fid[mask]] / math.pi) * e
+            continue
         vis = visibility(verts, faces, P, lt, centre, radius, res, n_samples)
         if lt["kind"] == "SUN":
             L = np.broadcast_to(lt["dir"], P.shape)
@@ -289,10 +433,10 @@ def shade_view(
                 atten = POINT_GAIN * lt["power"] / (4.0 * math.pi * d2)
             else:
                 atten = AREA_GAIN * lt["power"] / (math.pi * d2)
-        # Open set: walls/floor are single planes. |N.L| matches Cycles on the
-        # closed-box views and over-lights the outside-facing views 12-19 by up
-        # to 1.8x; the exact two-sided convention is still unresolved.
-        n_dot_l = np.abs(np.einsum("ij,ij->i", N, L))
+        # Open set: walls/floor are single planes. The convention is settled
+        # empirically against isolated per-light Cycles renders; see
+        # scripts/score_calib.py. Default stays "abs" until the fit says otherwise.
+        n_dot_l = lambert_cosine(N, L, V, lt["kind"], mode)
         e = (atten * n_dot_l * vis)[:, None] * lt["color"][None, :]
         terms.append({"light": lt["kind"], "E": e})
         img[mask] += (albedo[fid[mask]] / math.pi) * e
