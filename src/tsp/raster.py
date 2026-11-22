@@ -31,7 +31,7 @@ def euler_xyz(rot_rad: np.ndarray) -> np.ndarray:
 
 def camera_rays(cam: dict, res: tuple[int, int]) -> tuple[np.ndarray, np.ndarray, float]:
     """Return (location, rotation, focal_px) for a camera dict."""
-    W, H = res
+    W = res[0]
     rot = euler_xyz(np.asarray(cam["rotation_euler"], dtype=np.float64))
     focal = float(cam.get("lens", 28.0)) / SENSOR_MM * W
     return np.asarray(cam["location"], dtype=np.float64), rot, focal
@@ -123,10 +123,10 @@ def rasterize(
             u0, u1, u2 = W * 0.5 + focal * p3[:, 0] / p3[:, 2]
             v0, v1, v2 = H * 0.5 - focal * p3[:, 1] / p3[:, 2]
 
-            x0 = max(int(math.floor(min(u0, u1, u2) - 0.5)), 0)
-            x1 = min(int(math.ceil(max(u0, u1, u2) + 0.5)), W)
-            y0 = max(int(math.floor(min(v0, v1, v2) - 0.5)), 0)
-            y1 = min(int(math.ceil(max(v0, v1, v2) + 0.5)), H)
+            x0 = max(math.floor(min(u0, u1, u2) - 0.5), 0)
+            x1 = min(math.ceil(max(u0, u1, u2) + 0.5), W)
+            y0 = max(math.floor(min(v0, v1, v2) - 0.5), 0)
+            y1 = min(math.ceil(max(v0, v1, v2) + 0.5), H)
             if x0 >= x1 or y0 >= y1:
                 continue
 
