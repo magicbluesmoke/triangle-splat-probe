@@ -31,6 +31,7 @@ def test_manifest_matches_the_files_on_disk():
         "albedo_solve_flat.json",
         "rayraster_validate.json",
         "f2_capture.json",
+        "f3_twolight.json",
     }
     for rec in manifest["files"]:
         digest = hashlib.sha256((EV / rec["file"]).read_bytes()).hexdigest()
@@ -87,3 +88,19 @@ def test_f2_capture_report_backs_the_readme_claims():
     assert relight > ceiling
     # the claim that per-face albedo is not identifiable from one lighting
     assert rep["albedo_scale"]["median_rel_err"] > 0.5
+
+
+def test_f3_report_backs_the_two_condition_claims():
+    """F3's claim is a comparison, so both rows must be in the file."""
+    rep = load("f3_twolight.json")
+    blocks = rep["by_lambda"]
+    assert set(blocks) == {"0", "1000"}
+    bare = blocks["0"]["albedo_scaled_median_err"]
+    prior = blocks["1000"]["albedo_scaled_median_err"]
+    # without the prior, pooling two conditions cuts the median error >15%
+    assert blocks["0"]["joint_gain_vs_best_single"] < 0.85
+    # with it, the second condition adds nothing: the two fix the same faces
+    assert blocks["1000"]["joint_gain_vs_best_single"] > 0.95
+    # and the unknown exposure is not what limits the estimate
+    assert abs(bare["joint_unknown_scale"] - bare["joint_known_scale"]) < 0.02
+    assert prior["single_A"] < bare["single_A"]

@@ -1,0 +1,88 @@
+{
+  "gt": "data/gt24_flat",
+  "views": 24,
+  "samples": 16,
+  "mode": "one_sided",
+  "edge_pairs": 8365,
+  "seen_faces": 4308,
+  "by_lambda": {
+    "0": {
+      "lambda_rel": 0.0,
+      "albedo_scaled_median_err": {
+        "single_A": 0.20161353150160372,
+        "single_B": 0.7283981162729563,
+        "joint_known_scale": 0.15516475762867427,
+        "joint_unknown_scale": 0.1529945687195022
+      },
+      "scales": {
+        "known": [
+          [
+            1.0,
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0,
+            1.0
+          ]
+        ],
+        "unknown": [
+          [
+            0.98581,
+            0.986778,
+            0.988338
+          ],
+          [
+            1.009377,
+            1.013289,
+            1.016409
+          ]
+        ]
+      },
+      "best_single": 0.20161353150160372,
+      "joint_gain_vs_best_single": 0.7588506960818016
+    },
+    "1000": {
+      "lambda_rel": 1000.0,
+      "albedo_scaled_median_err": {
+        "single_A": 0.042440695326147,
+        "single_B": 0.1342700837971328,
+        "joint_known_scale": 0.046630859151452736,
+        "joint_unknown_scale": 0.04357597319294333
+      },
+      "scales": {
+        "known": [
+          [
+            1.0,
+            1.0,
+            1.0
+          ],
+          [
+            1.0,
+            1.0,
+            1.0
+          ]
+        ],
+        "unknown": [
+          [
+            0.986246,
+            0.986727,
+            0.987978
+          ],
+          [
+            1.009812,
+            1.013235,
+            1.016002
+          ]
+        ]
+      },
+      "best_single": 0.042440695326147,
+      "joint_gain_vs_best_single": 1.0267497471017377
+    }
+  },
+  "seconds": {
+    "A": 0.0,
+    "B": 0.0
+  }
+}

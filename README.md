@@ -70,7 +70,8 @@ Cycles CPU, no display server). What exists and runs:
 | Geometric prune + coverage metrics | working, 19 tests | `tsp.prune` CLI, `scripts/analyze_coverage.py` |
 | F2 capture rigs + direct-only GT renderer | working, 5 tests | 16-view ring inside the Room capture; 32 GT views in 39 s |
 | F2 albedo solve at capture scale | working, 3 tests | Room: 16.9% of faces observed; held-out rig 26.91 dB median (min 23.81) |
-| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (95 tests) |
+| F3 two-condition albedo (`tsp.two_light`) | working, 3 tests | gt24_flat: second condition cuts error 24% without the prior, 0% with it |
+| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (100 tests) |
 | Smoke harness with regression guards | working | `./scripts/smoke.sh` -> SMOKE OK, includes raster validation |
 
 ### Where the numbers live
@@ -571,6 +572,45 @@ colours is 0.810, and 0.821 even after the best single scale factor (0.808) fitt
 faces, because radiance
 divided by an unknown irradiance is a different quantity, not a noisier estimate of the same one.
 A real albedo claim still needs the same scene captured under two lighting conditions.
+
+### F3 — what a second lighting condition actually buys
+
+F2 ends on an unidentifiability: with one conditioning, radiance is albedo times an irradiance
+known only through a model, so the estimate carries the model's error. F3 measures the obvious
+next move — pool a second rig — on the synthetic room, where the authored albedo is known, so the
+comparison is against truth rather than against a relight.
+
+`src/tsp/two_light.py` stacks the per-condition normal equations and, if asked, solves one exposure
+per rig per channel by alternation (`s_k` in closed form from the pooled per-face statistics, so no
+pixel is revisited). The metric is the median relative error after the best single scale factor,
+because with an unknown exposure the global scale is not in the data at all: `a -> t*a` with
+`s_k -> s_k/t` reproduces every observation, and no number of conditions changes that. Only a
+calibrated light does.
+
+Both rigs pooled on `gt24_flat`, 24 views each, 16 samples, 4,308 seen faces:
+
+| lambda_rel | rig A alone | rig B alone | A+B, exposure known | A+B, exposure solved |
+|---|---|---|---|---|
+| 0 (no prior) | 0.202 | 0.728 | 0.155 | **0.153** |
+| 1000 (F1 choice) | **0.042** | 0.134 | 0.047 | 0.044 |
+
+Two things fall out, and the second one is the surprise:
+
+- Without the prior, a second condition is worth 24% median albedo error (0.202 -> 0.153), and
+  solving the exposure rather than assuming it costs nothing (0.153 vs 0.155) — on synthetic data
+  the model is nearly calibrated anyway, with the fitted scales at 0.986 and 1.009.
+- With the `lambda_rel = 1000` prior in place, the second condition is worth *nothing*: 0.042 ->
+  0.044, i.e. 3% worse than rig A alone. The prior and the extra lighting repair the same faces —
+  the poorly observed ones — so they substitute rather than stack. Rig B is the weaker condition
+  on its own (0.134), and adding a weak, differently-biased pool to a well-regularised one is not
+  free.
+
+So "capture the scene twice" is not the lever it looks like for this pipeline: the cheap prior
+already covers what the second light direction would have covered, and it covers it without a
+second alignment or a second exposure. What a second capture does buy — separating albedo from
+shading *outliers* (specular reads, misestimated shadows), the case F2 could not test because the
+capture carries baked radiance — is not what this experiment measured, and the numbers above should
+not be read as evidence for it.
 
 ## Known gaps
 
