@@ -34,6 +34,9 @@ def test_manifest_matches_the_files_on_disk():
         "f3_twolight.json",
         "f4_outliers.json",
         "f5_frametime.json",
+        "f6_validate.json",
+        "f6_gpu_pcf.json",
+        "f6_gpu_pcss.json",
     }
     for rec in manifest["files"]:
         digest = hashlib.sha256((EV / rec["file"]).read_bytes()).hexdigest()
@@ -132,3 +135,41 @@ def test_f5_report_backs_the_frame_budget_claim():
     # geometry is a small fraction of the frame: the cost is shading, not raster
     geom = {tuple(g["res"]): g["seconds"] for g in rep["geometry_only"]}
     assert geom[(640, 480)] < 0.1 * sun["seconds"]
+
+
+def test_f6_report_backs_the_gpu_channel_claim():
+    """The GPU matches N.L exactly and fails only the penumbra, by name."""
+    rep = load("f6_validate.json")
+    assert rep["pins"]["SUN_VIS_MODE"] == "ray"
+    assert rep["pins"]["gpu_shadow_mode"] == "pcss"
+    views = {v["view"]: v for v in rep["views"]}
+    assert rep["ok"] is False
+    # exact on the shared quantities
+    for v in views.values():
+        assert v["metrics"]["coverage"]["iou"] > 0.999
+        assert v["metrics"]["ndotl"]["mae"] < 1e-4
+        assert v["metrics"]["ndotl"]["corr"] > 0.9999
+    # binary shadow placement is right; the residual is the penumbra ramp
+    for v in views.values():
+        assert v["metrics"]["vis"]["binary_agreement"] >= 0.99
+        assert v["metrics"]["vis"]["penumbra_mae"] > 0.05
+    # the failures name a channel rather than a bare bit
+    assert any(f.startswith("lum:") for f in views["v000"]["fails"])
+    assert any(f.startswith("lum:") for f in views["v022"]["fails"])
+    assert views["v006"]["fails"] == [] and views["v014"]["fails"] == []
+
+
+def test_f6_timing_report_backs_the_shadow_cost_claim():
+    """A soft shadow map is 3-13x the unshadowed frame; geometry is not the cost."""
+    def rows(name):
+        rep = load(name)
+        assert rep["faces"] > 900_000
+        return {(r["config"], tuple(r["res"])): r["ms_per_frame"] for r in rep["rows"]}
+
+    pcf, pcss = rows("f6_gpu_pcf.json"), rows("f6_gpu_pcss.json")
+    assert pcf[("sun_shadow", (640, 480))] < pcss[("sun_shadow", (640, 480))]
+    for r in ((640, 480), (1920, 1080)):
+        assert pcss[("sun_shadow", r)] > 3.0 * pcss[("sun_direct", r)]
+        assert pcss[("geometry", r)] < 0.5 * pcss[("sun_direct", r)]
+    # at 1080p the fragment work dwarfs the draw
+    assert pcss[("geometry", (1920, 1080))] < 0.1 * pcss[("sun_direct", (1920, 1080))]

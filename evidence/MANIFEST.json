@@ -1,6 +1,6 @@
 {
-  "commit": "aae6cdb",
-  "collected_utc": "2026-11-23T02:06:54+00:00",
+  "commit": "7393a1e",
+  "collected_utc": "2026-11-23T03:48:18+00:00",
   "files": [
     {
       "file": "verdict.json",
@@ -57,6 +57,27 @@
       "bytes": 2188,
       "sha256": "f9197126e65759cdb0abfeadb14454b0084c0c935633f6cc2e66c9057c328140",
       "source_mtime": "2026-11-23T02:06:31+00:00"
+    },
+    {
+      "file": "f6_validate.json",
+      "source": "out/f6_validate.json",
+      "bytes": 6179,
+      "sha256": "a0c3a3e5c6ace615a0d5d9f55dd32e01f434887d59df997855d5be5ff5da544d",
+      "source_mtime": "2026-11-23T03:48:15+00:00"
+    },
+    {
+      "file": "f6_gpu_pcf.json",
+      "source": "out/f6_gpu_pcf.json",
+      "bytes": 1892,
+      "sha256": "f2ebb79a20a4f37a7b76e515ca4bb75b2ca4805e35c7b10861b48f75795ba822",
+      "source_mtime": "2026-11-23T03:41:14+00:00"
+    },
+    {
+      "file": "f6_gpu_pcss.json",
+      "source": "out/f6_gpu_pcss.json",
+      "bytes": 1892,
+      "sha256": "503f6427c9c55b7946fcf55c482345c8744673e07a5ed494be19d6d47be7c472",
+      "source_mtime": "2026-11-23T03:45:16+00:00"
     }
   ]
 }

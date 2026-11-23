@@ -1,0 +1,105 @@
+{
+  "scene": "data/external/room.npz",
+  "faces": 973048,
+  "verts": 2919144,
+  "gpu": {
+    "renderer": "AMD Radeon RX 7700S (radeonsi, navi33, LLVM 20.1.2, DRM 3.64, 7.0.0-43-generic)",
+    "version": "4.6 (Core Profile) Mesa 25.2.8-0ubuntu0.24.04.4"
+  },
+  "shadow_map": 2048,
+  "frames": 10,
+  "shadow_mode": "pcf3x3",
+  "depth_bias": 0.0008,
+  "rows": [
+    {
+      "config": "geometry",
+      "res": [
+        640,
+        480
+      ],
+      "seconds": 0.004514,
+      "ms_per_frame": 4.51,
+      "p95_ms": 10.09
+    },
+    {
+      "config": "sun_direct",
+      "res": [
+        640,
+        480
+      ],
+      "seconds": 0.012074,
+      "ms_per_frame": 12.07,
+      "p95_ms": 12.61
+    },
+    {
+      "config": "sun_shadow",
+      "res": [
+        640,
+        480
+      ],
+      "seconds": 0.050229,
+      "ms_per_frame": 50.23,
+      "p95_ms": 51.2
+    },
+    {
+      "config": "geometry",
+      "res": [
+        1280,
+        720
+      ],
+      "seconds": 0.001926,
+      "ms_per_frame": 1.93,
+      "p95_ms": 4.61
+    },
+    {
+      "config": "sun_direct",
+      "res": [
+        1280,
+        720
+      ],
+      "seconds": 0.027089,
+      "ms_per_frame": 27.09,
+      "p95_ms": 27.44
+    },
+    {
+      "config": "sun_shadow",
+      "res": [
+        1280,
+        720
+      ],
+      "seconds": 0.094702,
+      "ms_per_frame": 94.7,
+      "p95_ms": 96.74
+    },
+    {
+      "config": "geometry",
+      "res": [
+        1920,
+        1080
+      ],
+      "seconds": 0.002772,
+      "ms_per_frame": 2.77,
+      "p95_ms": 6.08
+    },
+    {
+      "config": "sun_direct",
+      "res": [
+        1920,
+        1080
+      ],
+      "seconds": 0.051561,
+      "ms_per_frame": 51.56,
+      "p95_ms": 51.75
+    },
+    {
+      "config": "sun_shadow",
+      "res": [
+        1920,
+        1080
+      ],
+      "seconds": 0.175662,
+      "ms_per_frame": 175.66,
+      "p95_ms": 176.74
+    }
+  ]
+}

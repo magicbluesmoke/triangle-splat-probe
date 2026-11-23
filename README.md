@@ -73,19 +73,21 @@ Cycles CPU, no display server). What exists and runs:
 | F3 two-condition albedo (`tsp.two_light`) | working, 3 tests | gt24_flat: second condition cuts error 24% without the prior, 0% with it |
 | F4 shading outliers (`tsp.two_light` robust) | working, 6 tests | 5% of faces corrupted in one rig: K=3 cuts their error 2.6x, K=2 cannot at all |
 | F5 frame cost (`scripts/f5_frametime.py`) | measured | 973k faces: 4.9 s/frame sun at 640x480, 35.7 s two-point at 1080p |
-| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (105 tests) |
+| F6 GPU frame cost (`scripts/f6_gpu_probe.py`) | measured | Room 973k: 11.1 ms sun-only, 50.2 ms 3x3 PCF, 142.8 ms PCSS at 640x480 |
+| F6 GPU channel match (`scripts/f6_validate.py`) | gate fails, named | N.L exact (corr 1.0000); penumbra MAE 0.102 puts v000/v022 at 25.6/25.8 dB, v006/v014 pass |
+| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (114 tests) |
 | Smoke harness with regression guards | working | `./scripts/smoke.sh` -> SMOKE OK, includes raster validation |
 
 ### Where the numbers live
 
-`out/` is 1.8 GB of renders, caches and scratch sweeps and stays gitignored. The three small
+`out/` is 1.8 GB of renders, caches and scratch sweeps and stays gitignored. The small
 reports that the claims above cite are copied into `evidence/` by
 `scripts/collect_evidence.py`, together with `evidence/MANIFEST.json` (source path, size, sha256,
-commit). `evidence/` is 24 KB and tracked, so a checkout carries the data behind "rig A 32.10 dB"
+commit). `evidence/` is tracked, so a checkout carries the data behind "rig A 32.10 dB"
 instead of only the sentence, and a change in shading shows up as a JSON diff in the same commit.
 
-The allowlist in the script is explicit and must stay explicit: three names, added only when a
-README claim cites one and removed when the claim goes. A glob or a git hook would slowly turn
+The allowlist in the script is explicit and must stay explicit: a name is added only when a
+README claim cites it and removed when the claim goes. A glob or a git hook would slowly turn
 scratch reports into authoritative-looking history, which is the failure this repo has already
 hit twice. `tests/test_evidence.py` verifies the manifest hashes (so an edited number cannot
 survive a test run) and that the verdict, the 48-row validation table and the albedo report still
@@ -682,6 +684,98 @@ What this experiment does *not* establish, and should not be quoted as establish
 a GPU, or that a game engine would accept 973k triangles as one draw with per-face colours. Both
 are engine questions, not capture questions.
 
+### F6 — a GPU frame, and whether it is the same frame
+
+F5 said the CPU reference cannot be interactive and that the cost is per-pixel
+shadow rays. That is a statement about the implementation, not the
+representation, so the missing experiment is the same soup drawn on the GPU.
+`scripts/f6_gpu_probe.py` times that; `scripts/f6_validate.py` asks the harder
+question the timing alone cannot answer — is the GPU frame the *same* frame?
+
+The harness pins every knob the two paths read inside the process
+(`SUN_VIS_MODE=ray`, `RASTER_BACKEND=scanline`, `SUN_GAIN=1.0`,
+`PCF_BIAS_TEXELS=4.0`, `mode=one_sided`) and asserts the pins took effect, so
+nothing can drift through the environment between the reference and the frame.
+It computes the CPU reference once, uploads the same mesh, corner normals,
+albedo, camera and sun, renders one GPU frame, and compares luminance, N.L and
+sun visibility on the pixels both paths cover. It also runs `shade_view` on the
+same inputs and fails if the harness reference differs from the shipped path
+(measured max |dlum| 1.4e-8), so the comparison cannot silently become
+harness-vs-harness.
+
+Two GPU bugs the harness found that a timing run cannot:
+
+1. **The draw fed the wrong mesh.** `gt24_flat` is indexed (2,811 verts /
+   5,582 faces), but the GPU path is a non-indexed triangle list built from the
+   raw vertex buffer. 52% of pixels had N.L == 0: the GPU was rendering a
+   different object. Expanding by `faces` fixed it.
+2. **The ortho light matrix had inverted depth.** `ortho()` scaled z by
+   `+1/r`, so depth *decreased* with distance and the depth test kept the
+   farthest fragment. The shadow map stored the far surface and 95% of
+   receivers read as shadowed (mean visibility 0.05 against the reference's
+   0.33). Scaling z by `-1/r` and translating the z centre fixed it.
+
+After both, the geometry, normals, camera, light and albedo agree exactly:
+coverage IoU 1.0000, N.L MAE 0.00000, correlation 1.00000. What is left is
+visibility and therefore luminance. 640x480, rig A, 16-ray CPU reference,
+front-facing pixels only (a backfacing surface multiplies visibility by
+cos = 0, so its value is undefined; 20,499 of the first 21,661 "light leaks"
+were on N.L == 0):
+
+| view | N.L MAE | vis MAE | vis corr | binary agreement | penumbra MAE | lum PSNR |
+|---|---|---|---|---|---|---|
+| v000 | 0.00000 | 0.0447 | 0.9687 | 0.9917 | 0.1016 | 25.62 dB |
+| v006 | 0.00000 | 0.0155 | 0.9940 | 1.0000 | 0.1306 | 34.19 dB |
+| v014 | 0.00000 | 0.0136 | 0.9807 | 0.9957 | 0.1066 | 42.97 dB |
+| v022 | 0.00000 | 0.0667 | 0.9513 | 0.9930 | 0.1079 | 25.84 dB |
+
+Binary shadow placement is right, which is why two views pass. The failures are
+the penumbra: v000 and v022 put large pale walls inside the sun's 6-degree
+ramp. On v000's 17,447 penumbra pixels with face albedo above 0.6 the mean
+visibility error is 0.119 and the mean luminance error 0.075 (p95 0.160), which
+is a tenth of full sun on a wall that is otherwise nearly uniform. The CPU
+reference's own sampling error bounds what "close" can mean: 16
+rays against 64 rays on the same pixels is MAE 0.0097, correlation 0.9987,
+penumbra MAE 0.0337. The GPU residual is 3x that floor, so it is a real
+estimator difference, not sample noise.
+
+The first shader version used a 3x3 PCF kernel. At 2048 over this scene one
+texel is ~2 cm, while a 6-degree sun casts a 10-40 cm penumbra, so a fixed 3x3
+kernel cannot represent the ramp: penumbra MAE 0.2125, luminance 24.13 dB. A
+penumbra-aware PCSS pass (blocker search -> penumbra width -> 16-tap PCF disc)
+halves the ramp error to 0.1016 and buys 1.5 dB. Bias (0 to 0.02), shadow map
+size (2048 vs 4096) and tap count (16 vs 64) were each swept on the same
+reference and move the ramp by less than 0.01: the residual is the blocker
+estimate, not a knob. The harness thresholds are the project's existing 30 dB
+bar plus near-exact N.L; v000 and v022 fail by naming the channel, exit 1.
+
+Frame cost on Room (973,048 faces, RX 7700S, PCSS/PCF as labelled, 10 frames,
+median):
+
+| config | 640x480 | 1280x720 | 1920x1080 |
+|---|---|---|---|
+| geometry only | 4.01 ms | 1.87 ms | 2.50 ms |
+| geometry + sun shading, no shadow | 11.12 ms | 24.55 ms | 50.03 ms |
+| + 3x3 PCF shadow map | 50.23 ms | 94.70 ms | 175.66 ms |
+| + PCSS shadow map | 142.76 ms | 327.25 ms | 680.17 ms |
+
+Against F5's 4.89 s that is 440x for the unshadowed sun frame and 34x for the
+PCSS one, so the GPU does answer F5's cost question: per-pixel shading at
+1080p is 50.0 ms on the unpruned soup, and the entire shadow budget is the soft
+visibility term, not geometry or N.L. The 973k-face soup had culling disabled
+(capture winding is arbitrary), so this is a worst case for fill.
+
+**Decision.** The hand-rolled shadow-map renderer matches the CPU reference on
+geometry, normals, N.L and binary shadow placement, but it cannot reproduce the
+ray-traced visibility term to the 30 dB gate, and the residual does not respond
+to PCF tuning. The two paths differ in *estimator*, not in constants: the CPU
+samples the sun disc with rays and lets the penumbra fall out of geometry,
+while a shadow map reconstructs it from a depth comparison. Closing that gap
+needs ray-traced sun visibility — an engine renderer with RT shadows, or a
+compute-shader ray marcher over an acceleration structure — not a better
+filter. For static lights the earlier baked-irradiance path (F5) sidesteps
+visibility entirely and keeps the 11 ms frame.
+
 ## Known gaps
 
 - **The old canonical GT was in a different shading class (fixed 2026-11-22).** `gt24_lambert`
@@ -781,6 +875,16 @@ are engine questions, not capture questions.
    colours are albedo; the F0 measurement (N.L correlation 0.25) says they are baked radiance, so
    a real relight claim still needs a captured scene with two lighting conditions.
 
+6. **F6 closed the shadow-map question; the next renderer decision is ray-traced visibility.**
+   The GPU frame matches the CPU reference exactly on geometry, normals and N.L (corr 1.0000),
+   and on binary shadow placement (0.992-1.0), but a shadow map cannot reproduce the ray-sampled
+   penumbra: 25.6/25.8 dB on v000/v022 against the 30 dB gate, and bias, map size, tap count and
+   PCSS all move it by < 0.01. If the next slice needs a frame that is numerically the reference,
+   it has to ray-trace the sun term (engine RT shadows, or a compute ray marcher over an
+   acceleration structure); otherwise use the F5 baked-irradiance path for static lights (11 ms
+   at 640x480) and accept a shadow-map approximation only for moving ones. Do not spend another
+   pass tuning PCF.
+
 ## Layout
 
 ```
@@ -805,6 +909,8 @@ scripts/shade_validate.py    shaded GT albedo vs Cycles beauty, per view and rig
 scripts/solve_albedo.py      per-face albedo solve, lambda sweep, held-out relight
 scripts/ambient_const.py     scalar/occlusion/dark-fill ambient family fit, view split
 scripts/indirect_gate.py     one-bounce cache gate with a fitted effective coefficient
+scripts/f6_gpu_probe.py     GPU frame: geometry / sun / shadow-map timing on a soup
+scripts/f6_validate.py      one-process CPU-vs-GPU channel gate: luminance, N.L, visibility
 blender/render_calib.py      one light at a time, for unit calibration
 scripts/collect_evidence.py  copies the cited reports into evidence/ + sha256 manifest
 scripts/smoke.sh        end-to-end check
@@ -824,6 +930,10 @@ backend is the only option and remains the default. The capture-scale path also 
 (`pip install -e .[capture]`) for the albedo solve: a 973k-face sparse factorisation does not fit
 in memory, while AMG-preconditioned CG converges to the same answer in seconds.
 
+The GPU scripts need `moderngl` (EGL standalone context, no display server) on a machine with a
+Mesa driver: `uv pip install --python .venv/bin/python moderngl`. On this host the context comes
+up on the RX 7700S (`DRI_PRIME=1`); the F6 numbers are from that GPU.
+
 ## Run
 
 ```bash
@@ -839,6 +949,9 @@ $BLENDER_BIN --background --python blender/render_soup.py -- \
 $BLENDER_BIN --background --python blender/check_direct_gt.py -- \
   --views v006,v014,v015,v020 --bounces 0 --out out/b0_check   # GT is direct-only
 .venv/bin/python scripts/indirect_gate.py --rebuild              # one-bounce cache gate
+DRI_PRIME=1 .venv/bin/python scripts/f6_validate.py              # GPU vs CPU channels, exit 1 on a named failure
+DRI_PRIME=1 .venv/bin/python scripts/f6_gpu_probe.py \
+  --scene data/external/room.npz --cams data/external/room_f2/cameras.json  # GPU frame cost
 ```
 
 ## Handoff format

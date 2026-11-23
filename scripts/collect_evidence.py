@@ -33,6 +33,9 @@ ALLOWLIST = (
     "f3_twolight.json",  # F3 two-condition albedo: known vs unknown exposure, with/without prior
     "f4_outliers.json",  # F4 outlier rejection: two conditions cannot, three can
     "f5_frametime.json",  # F5 per-frame cost of the analytic model at capture scale
+    "f6_validate.json",  # F6 CPU-vs-GPU channel gate: the named failures and the per-view table
+    "f6_gpu_pcf.json",  # F6 GPU frame cost, 3x3 PCF shadow map
+    "f6_gpu_pcss.json",  # F6 GPU frame cost, PCSS shadow map
 )
 
 ROOT = Path(__file__).resolve().parents[1]

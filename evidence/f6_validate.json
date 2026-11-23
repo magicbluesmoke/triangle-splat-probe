@@ -1,0 +1,257 @@
+{
+  "scene": "data/gt24_flat/scene.npz",
+  "faces": 5582,
+  "rig": "A",
+  "res": [
+    640,
+    480
+  ],
+  "pins": {
+    "SUN_VIS_MODE": "ray",
+    "RASTER_BACKEND": "scanline",
+    "SUN_GAIN": 1.0,
+    "PCF_BIAS_TEXELS": 4.0,
+    "mode": "one_sided",
+    "n_samples": 16,
+    "gpu_depth_bias": 0.0008,
+    "gpu_shadow_map": 2048,
+    "gpu_shadow_mode": "pcss"
+  },
+  "env_seen": {},
+  "gpu": {
+    "renderer": "AMD Radeon RX 7700S (radeonsi, navi33, LLVM 20.1.2, DRM 3.64, 7.0.0-43-generic)",
+    "version": "4.6 (Core Profile) Mesa 25.2.8-0ubuntu0.24.04.4"
+  },
+  "thresholds": {
+    "coverage_iou": 0.98,
+    "ndotl_corr": 0.999,
+    "ndotl_mae": 0.0005,
+    "vis_corr": 0.95,
+    "vis_mae": 0.06,
+    "vis_binary_agreement": 0.99,
+    "vis_penumbra_mae": 0.15,
+    "lum_corr": 0.97,
+    "lum_psnr_db": 30.0
+  },
+  "views": [
+    {
+      "view": "v000",
+      "cross_check": {
+        "ok": true,
+        "lum_max_abs": 1.3761082384711187e-08,
+        "vis_max_abs": 0.0
+      },
+      "metrics": {
+        "coverage": {
+          "cpu_px": 307200,
+          "gpu_px": 307200,
+          "both_px": 307200,
+          "iou": 1.0
+        },
+        "domain": {
+          "front_px": 281303,
+          "backfacing_px": 25897
+        },
+        "ndotl": {
+          "mae": 0.0,
+          "rmse": 1e-06,
+          "p95_abs": 1e-06,
+          "max_abs": 0.000194,
+          "corr": 1.0,
+          "mean_cpu": 0.615841,
+          "mean_gpu": 0.615841
+        },
+        "vis": {
+          "mae": 0.044649,
+          "rmse": 0.107692,
+          "p95_abs": 0.1875,
+          "max_abs": 1.0,
+          "corr": 0.968703,
+          "mean_cpu": 0.356969,
+          "mean_gpu": 0.369558,
+          "binary_px": 205091,
+          "binary_agreement": 0.991716,
+          "penumbra_px": 76212,
+          "penumbra_mae": 0.101647
+        },
+        "lum": {
+          "mae": 0.013146,
+          "rmse": 0.052342,
+          "p95_abs": 0.043541,
+          "max_abs": 0.639502,
+          "corr": 0.972317,
+          "mean_cpu": 0.13922,
+          "mean_gpu": 0.142014,
+          "psnr_db": 25.623
+        }
+      },
+      "fails": [
+        "lum: psnr_db 25.6230 not >= 30.0"
+      ]
+    },
+    {
+      "view": "v006",
+      "cross_check": {
+        "ok": true,
+        "lum_max_abs": 1.3761082384711187e-08,
+        "vis_max_abs": 0.0
+      },
+      "metrics": {
+        "coverage": {
+          "cpu_px": 307200,
+          "gpu_px": 307200,
+          "both_px": 307200,
+          "iou": 1.0
+        },
+        "domain": {
+          "front_px": 295361,
+          "backfacing_px": 11839
+        },
+        "ndotl": {
+          "mae": 0.0,
+          "rmse": 1e-06,
+          "p95_abs": 1e-06,
+          "max_abs": 5.8e-05,
+          "corr": 1.0,
+          "mean_cpu": 0.525519,
+          "mean_gpu": 0.525519
+        },
+        "vis": {
+          "mae": 0.015488,
+          "rmse": 0.052856,
+          "p95_abs": 0.125,
+          "max_abs": 0.5,
+          "corr": 0.994015,
+          "mean_cpu": 0.530567,
+          "mean_gpu": 0.53029,
+          "binary_px": 268786,
+          "binary_agreement": 1.0,
+          "penumbra_px": 26575,
+          "penumbra_mae": 0.130621
+        },
+        "lum": {
+          "mae": 0.00413,
+          "rmse": 0.019523,
+          "p95_abs": 0.020335,
+          "max_abs": 0.319751,
+          "corr": 0.996314,
+          "mean_cpu": 0.226948,
+          "mean_gpu": 0.226862,
+          "psnr_db": 34.189
+        }
+      },
+      "fails": []
+    },
+    {
+      "view": "v014",
+      "cross_check": {
+        "ok": true,
+        "lum_max_abs": 3.983456620115788e-09,
+        "vis_max_abs": 0.0
+      },
+      "metrics": {
+        "coverage": {
+          "cpu_px": 237579,
+          "gpu_px": 237579,
+          "both_px": 237579,
+          "iou": 1.0
+        },
+        "domain": {
+          "front_px": 69121,
+          "backfacing_px": 168458
+        },
+        "ndotl": {
+          "mae": 0.0,
+          "rmse": 1e-06,
+          "p95_abs": 1e-06,
+          "max_abs": 6.6e-05,
+          "corr": 1.0,
+          "mean_cpu": 0.562205,
+          "mean_gpu": 0.562205
+        },
+        "vis": {
+          "mae": 0.013615,
+          "rmse": 0.069779,
+          "p95_abs": 0.125,
+          "max_abs": 1.0,
+          "corr": 0.980673,
+          "mean_cpu": 0.15908,
+          "mean_gpu": 0.165676,
+          "binary_px": 65463,
+          "binary_agreement": 0.995707,
+          "penumbra_px": 3658,
+          "penumbra_mae": 0.106616
+        },
+        "lum": {
+          "mae": 0.001167,
+          "rmse": 0.007107,
+          "p95_abs": 0.006297,
+          "max_abs": 0.100754,
+          "corr": 0.980124,
+          "mean_cpu": 0.015395,
+          "mean_gpu": 0.016057,
+          "psnr_db": 42.967
+        }
+      },
+      "fails": []
+    },
+    {
+      "view": "v022",
+      "cross_check": {
+        "ok": true,
+        "lum_max_abs": 1.3761082384711187e-08,
+        "vis_max_abs": 0.0
+      },
+      "metrics": {
+        "coverage": {
+          "cpu_px": 307200,
+          "gpu_px": 307200,
+          "both_px": 307200,
+          "iou": 1.0
+        },
+        "domain": {
+          "front_px": 224504,
+          "backfacing_px": 82696
+        },
+        "ndotl": {
+          "mae": 0.0,
+          "rmse": 0.0,
+          "p95_abs": 1e-06,
+          "max_abs": 0.0001,
+          "corr": 1.0,
+          "mean_cpu": 0.58253,
+          "mean_gpu": 0.58253
+        },
+        "vis": {
+          "mae": 0.06674,
+          "rmse": 0.124789,
+          "p95_abs": 0.25,
+          "max_abs": 1.0,
+          "corr": 0.951335,
+          "mean_cpu": 0.312658,
+          "mean_gpu": 0.329985,
+          "binary_px": 139283,
+          "binary_agreement": 0.993043,
+          "penumbra_px": 85221,
+          "penumbra_mae": 0.107903
+        },
+        "lum": {
+          "mae": 0.017523,
+          "rmse": 0.051032,
+          "p95_abs": 0.079938,
+          "max_abs": 0.639502,
+          "corr": 0.954198,
+          "mean_cpu": 0.087045,
+          "mean_gpu": 0.086714,
+          "psnr_db": 25.843
+        }
+      },
+      "fails": [
+        "vis: mae 0.0667 not <= 0.06",
+        "lum: corr 0.9542 not >= 0.97",
+        "lum: psnr_db 25.8430 not >= 30.0"
+      ]
+    }
+  ],
+  "ok": false
+}
