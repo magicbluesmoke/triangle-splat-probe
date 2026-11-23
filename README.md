@@ -64,6 +64,7 @@ Cycles CPU, no display server). What exists and runs:
 | F0 quantitative analyzer | working | N·L correlation 0.71, fitted light within 24 deg of the key |
 | F1 GT sets: 24 views, 2 rigs | working | canonical `data/gt24_flat` (soup, spec 0, direct-only); reference `gt24_lambert` (smooth); stress `gt24` (spec 0.5) |
 | F1 CPU rasteriser (geometry pass) | working, 8 tests | 24/24 views; albedo PSNR 34.4-55.4 dB, normal error 0.5 deg median |
+| Embree geometry backend (capture scale) | working, 13 tests | 24/24 views match scanline (worst 3 px); Room 973k faces 20.4 -> 1.7 s/view |
 | F1 shading pass (soft shadows, face normals) | working, 20 tests | ray-sampled sun shadows on `gt24_flat`: rig A 32.10 dB median (min 29.51), rig B 31.14 held out (min 29.13) |
 | F1 albedo solve + low-evidence prior | working, 14 tests | on `gt24_flat`: median face error 16.3% -> 3.18%, weak-190 26.1% -> 3.28%, held-out relight 24.40 -> 32.36 dB, lambda_rel 1000 |
 | Geometric prune + coverage metrics | working, 19 tests | `tsp.prune` CLI, `scripts/analyze_coverage.py` |
@@ -208,6 +209,46 @@ And one defect in the ground truth itself: with `ROOM` 3.6 and `--dist 2.6`, cam
 `az` 45-135 deg stood **outside** the side walls and filmed their exterior, so 13 of 24 views
 were flat-wall images that matched trivially. `ROOM` is now 5.2, and `build_synthetic.py`
 raises if a camera leaves the set, so this cannot recur silently.
+
+### Geometry at capture scale: the Embree backend
+
+The scanline pass is a per-triangle Python loop: exact, dependency-free, and 0.21 s per view at
+5,582 faces. A real capture is not that size. The published Room export is 973,048 faces, where
+the same loop takes 20.4 s per view — and a shaded rig A view rasterises the image plus sixteen
+area-light shadow maps plus six cube faces, so the loop alone would cost ~8 minutes per view.
+
+`src/tsp/rayraster.py` answers the same question with one ray per pixel against an Embree BVH,
+built once per mesh and reused across cameras. `shade.py` dispatches on `TSP_RASTER_BACKEND`
+(`scanline` default, `embree`, or `auto` = ray path above 100k faces). Equivalence is measured,
+not asserted (`scripts/validate_rayraster.py` -> `out/rayraster_validate.json`):
+
+```
+gt24_flat, 24 views    face-id agreement 0.999990 (worst view: 3 px of 307,200)
+gt24,      24 views    face-id agreement 0.999990 (worst view: 3 px)
+                       depth max |diff| 0.0, barycentric max |diff| 3e-08 on agreeing pixels
+Room, 973,048 faces    face-id agreement 0.999826 (14 px), coverage identical to the pixel
+                       scanline 20.4 s/view vs ray 1.7 s/view (12x)
+```
+
+The 3-14 disagreeing pixels are samples landing exactly on a shared edge, where either face is a
+correct answer; their depth gap is the depth discontinuity at that edge, so the report keeps them
+out of the depth/barycentric statistics and prints them separately.
+
+The crossover is real and goes the other way on small meshes: at 5,582 faces the ray path is
+marginally slower per view (0.17 s vs 0.21 s, so no win) and much slower on rig B (5.4 s vs 2.5 s),
+because the point light's sixteen samples rasterise six cube faces each — 96 casts — and ray cost
+tracks rays, not triangles. That is why the default stays `scanline` and `auto` uses a face-count
+threshold rather than a blanket switch.
+
+A fully shaded capture-scale view now completes at all: `shade_view` on Room (973,048 faces,
+640x360, sun rig with 8 sun-disc samples) takes 6.4 s, and 19.9 s with two soft point lights at 4
+samples each. That number is cost, not quality — shading the exported colours is F2's question, and
+this step only removes the reason it could not be asked.
+
+End-to-end through the shading path, not just the geometry pass: `shade_validate.py --limit 3`
+with `TSP_RASTER_BACKEND=embree` reproduces every committed PSNR exactly (v000 A/B 30.60/30.49,
+v001 30.57/31.08, v002 30.45/30.72, deltas 0.00 dB), so the swap is numerically inert on the F1
+gate while making capture-scale shading possible.
 
 ### Shading pass: measured against Cycles
 
@@ -549,12 +590,21 @@ they track shadow shape, not the prior.
    shadow rays (`SUN_VIS_MODE = "ray"`), which took v022 26.25 -> 36.53 and v023 25.60 -> 36.46
    dB, rig A median 29.17 -> 32.10 and its worst view 24.98 -> 29.51. See the section above.
 
+5. **F1 is closed; F2 is capture scale** (next). The Embree backend removes the cost blocker:
+   Room is now 1.7 s/view to rasterise and ~6 s/view fully shaded, against 20 s per cast before.
+   F2's first slice is therefore a multi-view rig over the pruned Room, a per-face albedo solve on
+   a training split, and a held-out-view PSNR, which measures whether the per-face model explains
+   a 973k-face capture at all. What F2 cannot answer without a relight GT is whether the exported
+   colours are albedo; the F0 measurement (N.L correlation 0.25) says they are baked radiance, so
+   a real relight claim still needs a captured scene with two lighting conditions.
+
 ## Layout
 
 ```
 src/tsp/off_io.py       COFF/OFF reader, npz handoff, OBJ export, stats
 src/tsp/prune.py        geometric weld, components, boundary metrics, area-weighted pruning
 src/tsp/raster.py       CPU triangle rasteriser: projection, near clip, depth, barycentrics
+src/tsp/rayraster.py    Embree primary-ray rasteriser, same contract, BVH cached per mesh
 src/tsp/shade.py        Lambert shading, shadow maps, ray-sampled sun disc
 src/tsp/albedo_prior.py mesh graph Laplacian prior for low-evidence albedo faces
 src/tsp/indirect.py     single-bounce indirect gather with embree pair visibility
@@ -565,6 +615,7 @@ blender/build_synthetic.py  F1: ground-truth scene, rigs, views
 scripts/analyze_f0.py   F0 shading report
 scripts/analyze_coverage.py  holes, silhouette parts, faceting, before/after deltas
 scripts/validate_raster.py   rasteriser vs Blender albedo/normal passes, per view
+scripts/validate_rayraster.py  Embree vs scanline: agreement per view, timing, Room scale
 scripts/shade_validate.py    shaded GT albedo vs Cycles beauty, per view and rig
 scripts/solve_albedo.py      per-face albedo solve, lambda sweep, held-out relight
 scripts/ambient_const.py     scalar/occlusion/dark-fill ambient family fit, view split
@@ -582,7 +633,9 @@ Python venv `.venv` (3.11) with numpy, pillow, scikit-image via `uv`, plus `torc
 (`uv pip install --python .venv/bin/python torch --index-url https://download.pytorch.org/whl/cpu`).
 No ROCm: the F1 scene is 5,582 triangles, so CPU is the cheap path.
 The optional one-bounce cache needs `uv pip install --python .venv/bin/python trimesh embreex`
-(`pip install -e .[indirect]` also works); `tsp.indirect` imports it lazily.
+(`pip install -e .[indirect]` also works); `tsp.indirect` imports it lazily. The same two packages
+back the Embree geometry backend (`TSP_RASTER_BACKEND=embree|auto`); without them the scanline
+backend is the only option and remains the default.
 
 ## Run
 

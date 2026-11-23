@@ -15,10 +15,59 @@ Lambert outgoing radiance is albedo/pi * E * cos(surface, light).
 from __future__ import annotations
 
 import math
+import os
 
 import numpy as np
 
-from tsp.raster import camera_rays, corner_normals, rasterize
+from tsp import raster as _scanline
+from tsp.raster import camera_rays, corner_normals
+
+# Geometry-backend switch: "scanline" (default), "embree", or "auto".
+#
+# "scanline" is the dependency-free Python rasteriser and stays the default so
+# committed evidence is reproducible from a bare checkout. "embree" casts one
+# ray per pixel against a cached BVH (tsp.rayraster); it is validated against the
+# scanline pass in tests/test_rayraster.py and scripts/validate_rayraster.py.
+#
+# The crossover is measured, not assumed (out/rayraster_validate.json): at
+# 5,582 faces the scanline loop is faster per view (0.21 s vs 0.17 s) and much
+# faster per shadow map, because cube maps for a point light rasterise the same
+# tiny mesh 96 times and ray cost tracks rays, not triangles. At 973,048 faces
+# the loop costs 20.4 s per view against 1.7 s. "auto" therefore takes the ray
+# path only above AUTO_MIN_FACES.
+RASTER_BACKEND = os.environ.get("TSP_RASTER_BACKEND", "scanline").lower()
+AUTO_MIN_FACES = 100_000
+
+_RAY_CACHE: dict = {}
+
+
+def clear_ray_cache() -> None:
+    _RAY_CACHE.clear()
+
+
+def rasterize(verts: np.ndarray, faces: np.ndarray, cam: dict, res: tuple[int, int]) -> dict:
+    """Rasterise one view with the selected backend (same return contract).
+
+    The Embree BVH is built once per mesh and reused, which matters most for the
+    shadow maps: a single shaded rig A view rasterises 16 area-light maps plus
+    the cube faces, and rebuilding a 973k-triangle accel sixteen times would
+    cost more than the shading itself.
+    """
+    if RASTER_BACKEND == "scanline":
+        return _scanline.rasterize(verts, faces, cam, res)
+    if RASTER_BACKEND == "auto" and faces.shape[0] < AUTO_MIN_FACES:
+        return _scanline.rasterize(verts, faces, cam, res)
+    if RASTER_BACKEND not in ("embree", "auto"):
+        raise ValueError(
+            f"unknown TSP_RASTER_BACKEND {RASTER_BACKEND!r}; use scanline, embree or auto"
+        )
+    from tsp.rayraster import RayRasteriser
+
+    key = (id(verts), id(faces))
+    entry = _RAY_CACHE.get(key)
+    if entry is None or entry[0] is not verts or entry[1] is not faces:
+        entry = _RAY_CACHE[key] = (verts, faces, RayRasteriser(verts, faces))
+    return entry[2].rasterize(cam, res)
 
 # Blender unit calibration, fitted once on view v000 against Cycles direct-only
 # renders and then held fixed for every other view (see scripts/shade_validate.py).

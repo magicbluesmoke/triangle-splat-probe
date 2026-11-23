@@ -59,6 +59,19 @@ if not s["pass"]:
 PYEOF
 
 echo
+echo "== 3d. embree backend agrees with the scanline pass"
+$PY scripts/validate_rayraster.py --limit 4 --out out/smoke_rayraster.json | tail -3
+$PY - <<'PYEOF'
+import json, sys
+rep = json.load(open("out/smoke_rayraster.json"))
+for s in rep["sets"]:
+    m = s["summary"]
+    print("  ", s["gt"], m["worst_face_id_agreement"], m["max_disagree_px"])
+    if m["worst_face_id_agreement"] < 0.9999:
+        sys.exit("embree backend disagrees with the scanline rasteriser")
+PYEOF
+
+echo
 echo "== 4. verify artifacts"
 $PY - <<'EOF'
 import json, sys
