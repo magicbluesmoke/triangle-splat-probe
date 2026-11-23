@@ -29,6 +29,7 @@ ALLOWLIST = (
     "shade_validate.json",  # 24 views x 2 rigs PSNR table
     "albedo_solve_flat.json",  # lambda sweep + chosen lambda + relight
     "rayraster_validate.json",  # Embree backend vs the scanline pass, gate + Room
+    "f2_capture.json",  # F2 capture-scale solve: sweep, held-out relight, ceiling row
 )
 
 ROOT = Path(__file__).resolve().parents[1]

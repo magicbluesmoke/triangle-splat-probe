@@ -30,6 +30,7 @@ def test_manifest_matches_the_files_on_disk():
         "shade_validate.json",
         "albedo_solve_flat.json",
         "rayraster_validate.json",
+        "f2_capture.json",
     }
     for rec in manifest["files"]:
         digest = hashlib.sha256((EV / rec["file"]).read_bytes()).hexdigest()
@@ -68,3 +69,21 @@ def test_shade_validate_covers_every_view_and_both_rigs():
     keys = {(r["view"], r["rig"]) for r in views}
     assert len(keys) == 48, "expected 24 views x 2 rigs"
     assert len(views) == len(keys), "duplicate view/rig rows"
+
+
+def test_f2_capture_report_backs_the_readme_claims():
+    """Every F2 number in the README must be readable off the tracked JSON."""
+    rep = load("f2_capture.json")
+    assert rep["faces"] == 973048
+    assert rep["adjacency"] == "knn"          # the capture shares no vertices
+    assert rep["mode"] == "two_sided"         # 49% of normals are sign-flipped
+    assert rep["shadow_fit"] == "robust"      # the AABB is 14x the room
+    assert 0.15 < rep["seen_fraction"] < 0.19  # 16.9% of faces observed
+    assert rep["solver_info"]["rel_residual_max"] < 1e-8
+    relight = rep["relight_gain_matched"]["median_db"]
+    ceiling = rep["reference_capture_colours"]["relight_gain_matched"]["median_db"]
+    assert 20.0 < relight < 35.0
+    # the claim that solving beats reusing the capture's baked colours
+    assert relight > ceiling
+    # the claim that per-face albedo is not identifiable from one lighting
+    assert rep["albedo_scale"]["median_rel_err"] > 0.5

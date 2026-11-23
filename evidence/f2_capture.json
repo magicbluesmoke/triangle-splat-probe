@@ -1,0 +1,171 @@
+{
+  "dir": "data/external/room_f2",
+  "faces": 973048,
+  "seen_fraction": 0.16946234923662554,
+  "pixels": 4459571,
+  "views_train": 16,
+  "views_holdout": 4,
+  "samples": 4,
+  "mode": "two_sided",
+  "shadow_fit": "robust",
+  "solver": "amg",
+  "adjacency": "knn",
+  "solver_info": {
+    "levels": [
+      2,
+      2,
+      2
+    ],
+    "code": [
+      0,
+      0,
+      0
+    ],
+    "rel_residual_max": 1.0045888885782111e-16
+  },
+  "lambda_rel": 10.0,
+  "albedo": {
+    "faces_scored": 164895,
+    "median_rel_err": 0.8103585480801183,
+    "p90_rel_err": 25.970626910032774,
+    "rmse_linear": 0.1870093252165346
+  },
+  "fill": {
+    "unobserved_faces": 853304,
+    "median": [
+      0.0226,
+      0.0193,
+      0.0068
+    ]
+  },
+  "gain": {
+    "value": 0.9904336489845607,
+    "fitted_on": "A x4 views"
+  },
+  "albedo_scale": {
+    "gain_on_seen": 0.8085147890996629,
+    "median_rel_err": 0.8206641420775368,
+    "p90_rel_err": 20.836544547815446
+  },
+  "train_rig": {
+    "rig": "A",
+    "views": 4,
+    "gain": 1.0,
+    "per_view": [
+      {
+        "view": "v000",
+        "psnr_db": 29.3,
+        "lum_ratio": 1.023
+      },
+      {
+        "view": "v001",
+        "psnr_db": 37.55,
+        "lum_ratio": 0.998
+      },
+      {
+        "view": "v002",
+        "psnr_db": 38.98,
+        "lum_ratio": 0.885
+      },
+      {
+        "view": "v003",
+        "psnr_db": 46.49,
+        "lum_ratio": 0.61
+      }
+    ],
+    "median_db": 38.265,
+    "min_db": 29.3,
+    "lum_ratio_median": 0.9415
+  },
+  "relight_raw": {
+    "rig": "B",
+    "per_view": [
+      {
+        "view": "v000",
+        "psnr_db": 27.12,
+        "lum_ratio": 1.299
+      },
+      {
+        "view": "v001",
+        "psnr_db": 26.65,
+        "lum_ratio": 1.182
+      },
+      {
+        "view": "v002",
+        "psnr_db": 23.81,
+        "lum_ratio": 0.244
+      },
+      {
+        "view": "v003",
+        "psnr_db": 36.88,
+        "lum_ratio": 0.825
+      }
+    ],
+    "median_db": 26.884999999999998,
+    "min_db": 23.81,
+    "lum_ratio_median": 1.0034999999999998
+  },
+  "relight_gain_matched": {
+    "rig": "B",
+    "per_view": [
+      {
+        "view": "v000",
+        "psnr_db": 27.15,
+        "lum_ratio": 1.291
+      },
+      {
+        "view": "v001",
+        "psnr_db": 26.67,
+        "lum_ratio": 1.174
+      },
+      {
+        "view": "v002",
+        "psnr_db": 23.81,
+        "lum_ratio": 0.242
+      },
+      {
+        "view": "v003",
+        "psnr_db": 36.89,
+        "lum_ratio": 0.819
+      }
+    ],
+    "median_db": 26.91,
+    "min_db": 23.81,
+    "lum_ratio_median": 0.9964999999999999
+  },
+  "reference_capture_colours": {
+    "note": "shading the capture's own per-face colours: the ceiling this geometry and these rigs allow, with no fitted albedo",
+    "relight_gain_matched": {
+      "rig": "B",
+      "per_view": [
+        {
+          "view": "v000",
+          "psnr_db": 25.77,
+          "lum_ratio": 1.805
+        },
+        {
+          "view": "v001",
+          "psnr_db": 20.67,
+          "lum_ratio": 4.452
+        },
+        {
+          "view": "v002",
+          "psnr_db": 23.52,
+          "lum_ratio": 1.017
+        },
+        {
+          "view": "v003",
+          "psnr_db": 32.24,
+          "lum_ratio": 3.287
+        }
+      ],
+      "median_db": 24.645,
+      "min_db": 20.67,
+      "lum_ratio_median": 2.546
+    }
+  },
+  "seconds": {
+    "pool": 0.2,
+    "solve": 0.7
+  }
+}

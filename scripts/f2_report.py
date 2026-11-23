@@ -55,7 +55,7 @@ def main() -> int:
     ap.add_argument("--lam", type=float, default=1000.0)
     ap.add_argument("--relight-views", type=int, default=4)
     ap.add_argument("--cache", default="out/.cache/albedo_pool_f2")
-    ap.add_argument("--out", default="out/f2_room/report.json")
+    ap.add_argument("--out", default="out/f2_capture.json")
     args = ap.parse_args()
 
     root = Path(args.dir)
@@ -133,6 +133,7 @@ def main() -> int:
         "mode": args.mode,
         "shadow_fit": args.shadow_fit,
         "solver": "amg",
+        "adjacency": "knn",
         "solver_info": {"levels": sinfo.get("levels"), "code": sinfo.get("code"),
                         "rel_residual_max": max(sinfo.get("rel_residual", [0.0]))},
         "lambda_rel": args.lam,

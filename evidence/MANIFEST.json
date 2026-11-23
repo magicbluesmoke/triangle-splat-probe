@@ -1,6 +1,6 @@
 {
-  "commit": "b8623f2",
-  "collected_utc": "2026-11-23T00:05:33+00:00",
+  "commit": "cfff49f",
+  "collected_utc": "2026-11-23T00:59:38+00:00",
   "files": [
     {
       "file": "verdict.json",
@@ -29,6 +29,13 @@
       "bytes": 17568,
       "sha256": "90508d525e52265723ed86e1a5979fabca5265c6b8bca4e705ecadd546bd9159",
       "source_mtime": "2026-11-23T00:03:50+00:00"
+    },
+    {
+      "file": "f2_capture.json",
+      "source": "out/f2_capture.json",
+      "bytes": 3382,
+      "sha256": "05c64eafd7b206cf3a6bc0cd85af48885078b6548bf8b1683efeaa62680189e0",
+      "source_mtime": "2026-11-23T00:57:54+00:00"
     }
   ]
 }

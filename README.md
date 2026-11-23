@@ -68,7 +68,9 @@ Cycles CPU, no display server). What exists and runs:
 | F1 shading pass (soft shadows, face normals) | working, 20 tests | ray-sampled sun shadows on `gt24_flat`: rig A 32.10 dB median (min 29.51), rig B 31.14 held out (min 29.13) |
 | F1 albedo solve + low-evidence prior | working, 14 tests | on `gt24_flat`: median face error 16.3% -> 3.18%, weak-190 26.1% -> 3.28%, held-out relight 24.40 -> 32.36 dB, lambda_rel 1000 |
 | Geometric prune + coverage metrics | working, 19 tests | `tsp.prune` CLI, `scripts/analyze_coverage.py` |
-| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (64 tests) |
+| F2 capture rigs + direct-only GT renderer | working, 5 tests | 16-view ring inside the Room capture; 32 GT views in 39 s |
+| F2 albedo solve at capture scale | working, 3 tests | Room: 16.9% of faces observed; held-out rig 26.91 dB median (min 23.81) |
+| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (95 tests) |
 | Smoke harness with regression guards | working | `./scripts/smoke.sh` -> SMOKE OK, includes raster validation |
 
 ### Where the numbers live
@@ -498,6 +500,74 @@ Cycles has in shadow. Per material, gold 0.382 -> 0.227, green 0.018 -> 0.0105, 
 0.022 -> 0.037, pale strip 0.031 -> 0.116. Gold is still the worst material at 23%, and the
 strip regressed: both sit where the direct model and Cycles disagree most on shadow edges, so
 they track shadow shape, not the prior.
+
+### Capture scale: F2 (Room, 973,048 triangles)
+
+F1 asked whether a solved albedo relights; F2 asks whether any of it survives a real capture.
+`scripts/build_room_f2.py` places a 16-view ring inside the Room export and writes two area-light
+rigs (A trains, B is held out), and `blender/render_rigs.py` renders their GT with `max_bounces=0`,
+world strength 0, specular 0 and the Standard view transform, i.e. the same premise the analytic
+model is written against. 32 GT views take 39 s on CPU.
+
+Three things about the capture had to be measured before any number from it means anything.
+
+**The capture is not a mesh.** 2,919,144 vertices for 973,048 faces — three per face, every
+position distinct. Face adjacency in the F1 sense therefore returns *zero* edges, and welding at
+1e-5 still returns zero; a 1 cm weld finds 4,636 where a connected mesh of this size has ~1.46M.
+The smoothing prior silently collapsed to a plain ridge, which reads as 0.81 median albedo error
+and a held-out error of exactly 1.000 (nothing was reconstructed). `face_adjacency_knn` replaces
+topology with a spatial 6-NN graph over face centroids — 3,642,276 edges in 9.3 s — and
+`--adjacency welded|knn` keeps the F1 path byte-identical (gt24_flat: 8,365 edges either way) so
+no committed F1 number moved.
+
+**Half the normals point the wrong way.** Against Cycles' normal pass, 49% of pixel normals are
+sign-flipped: the soup has no consistent winding. `area_irradiance` clamps `cos(N, L)` at zero, so
+under `one_sided` that half of the room is black. `mode="two_sided"` flips the shading normal
+toward the viewer before the cosine — the convention the sun and point paths already used — and
+takes the model from "half the room missing" to tracking Cycles at a pixel correlation of ~0.8.
+
+**The AABB is not the room.** The export's bounding sphere is radius 139.6 against a room 9.96
+across (long-range floaters), and framing the shadow map on it puts a 0.4 m texel where centimetres
+are needed: rig B scored 20.8 dB that way and 36.9 dB framed on the room's own extent. That is
+`--shadow-fit robust`, and it is a parameter rather than a heuristic because the synthetic F1 room
+needs the full AABB (its walls sit at the edge; a percentile box cuts them off).
+
+With those three fixed, 16 rig A views observe 164,895 of 973,048 faces (16.9%), and the solve
+runs on the spatial graph with AMG — 0.7 s for the three-channel solve on 973k faces, residual
+1e-16, levels [2,2,2]:
+
+| lambda (x median ata) | median albedo err | held-out albedo err | relight, 3 views |
+|---|---|---|---|
+| 0 (no prior) | 0.810 | 0.939 | 26.89 |
+| 1 | 0.631 | 0.498 | 26.21 |
+| **10 (chosen)** | 0.614 | **0.502** | 26.27 |
+| 100 | 0.622 | 0.514 | 26.30 |
+| 1000 | 0.651 | 0.559 | 26.30 |
+
+The prior earns its place on the held-out faces (0.939 -> 0.502) but does not move the relight,
+and the choice between 1 and 10 is flat (0.498 vs 0.502), which is why the report states the
+sweep rather than a clean optimum. p90 error is *large* at every lambda (652 at 1, 4,724 at 1000)
+and grows with smoothing: with a fifth of the surface observed, the graph pulls a face toward
+neighbours that are often unobserved themselves, so the tail is not the tidy story it was on the
+synthetic room.
+
+Held out on rig B, four views (`scripts/f2_report.py`):
+
+```
+solved albedo         26.91 dB median   (min 23.81)   luminance ratio 1.00
+capture's own colours 24.65 dB median   (min 20.67)   luminance ratio 2.55
+```
+
+Shading the capture's own per-face colours *is what the capture is*: those colours are baked
+radiance under the capture lighting, so re-lighting them with another rig double-counts, which is
+why their luminance ratio is 2.55 and their PSNR is 2.3 dB worse. Dividing that lighting out and
+solving per-face albedo recovers a representation that relights at least as well as the colours it
+came from. That is the F2 result, and it is all that one lighting condition can support: the
+per-face albedo itself is not identifiable from it — the median difference from the capture's
+colours is 0.810, and 0.821 even after the best single scale factor (0.808) fitted on the seen
+faces, because radiance
+divided by an unknown irradiance is a different quantity, not a noisier estimate of the same one.
+A real albedo claim still needs the same scene captured under two lighting conditions.
 
 ## Known gaps
 
