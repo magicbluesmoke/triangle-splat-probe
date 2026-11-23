@@ -31,12 +31,14 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "scripts"))
 
-import solve_albedo as sa  # noqa: E402
-import tsp.shade as sh  # noqa: E402
-from tsp.raster import encode_srgb  # noqa: E402
+import solve_albedo as sa
+
+import tsp.shade as sh
+from tsp.raster import encode_srgb
 
 REL_FLOOR = 0.05  # a face that is nearly black cannot report a relative error
 
@@ -66,7 +68,7 @@ def per_face_view_residual(ctx: dict, albedo: np.ndarray, gt: Path, rig: str,
         num += np.bincount(fid, weights=err, minlength=n)
         den += np.bincount(fid, weights=lit, minlength=n)
     seen = den > 0
-    rel = num[seen] / np.maximum(den[seen], REL_FLOOR * seen.sum() / max(seen.sum(), 1))
+    rel = num[seen] / np.maximum(den[seen], REL_FLOOR)
     return {
         "faces": int(seen.sum()),
         "median_rel_err": float(np.median(rel)),
@@ -93,8 +95,8 @@ def run_class(gt: Path, rig: str, test_rig: str, samples: int, mode: str,
             albedo = sa._plain(ctx["ata"], ctx["atb"])
         else:
             albedo = np.clip(sa.solve_prior(ctx["ata"], ctx["atb"], edges, lam)[0], 0.0, 1.0)
-        albedo, _ = (albedo, None) if lam == 0.0 else sa.prior.fill_unobserved(
-            albedo, ctx["ata"], faces, edges)
+        if lam != 0.0:
+            albedo = sa.prior.fill_unobserved(albedo, ctx["ata"], faces, edges)[0]
         rows.append({
             "lambda_rel": lam_rel,
             "albedo": sa.face_errors(albedo, gt_albedo, known),
