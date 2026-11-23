@@ -111,6 +111,35 @@ def scene_bounds(verts: np.ndarray) -> tuple[np.ndarray, float]:
     return centre, max(radius, 1e-3)
 
 
+# A shadow-map camera must frame everything that can occlude a receiver, and the
+# right extent depends on the scene, not on a heuristic. In the synthetic F1 room
+# the walls sit at the AABB edge, so the full extent is required (a percentile
+# box cuts them off and shadows fall off the map). A captured soup instead
+# carries long-range floaters: Room's AABB is 153 units wide against a room ~19
+# units across, and framing it gave a 0.4 m shadow texel where centimetres are
+# needed (rig B scored 20.8 dB that way, 36.9 dB framed on the room). So the fit
+# is an explicit parameter, defaulting to the full extent that F1's evidence was
+# produced with.
+SHADOW_FIT_MODES = ("full", "robust")
+
+
+def shadow_bounds(verts: np.ndarray, mode: str = "full") -> tuple[np.ndarray, float]:
+    """Scene centre/radius for shadow-map framing.
+
+    ``full`` keeps the whole AABB (F1 default, and what its committed numbers
+    use). ``robust`` frames the 2-98th percentile box, which is the only sane
+    choice when floaters inflate the AABB by an order of magnitude.
+    """
+    if mode == "full":
+        return scene_bounds(verts)
+    if mode != "robust":
+        raise ValueError(f"unknown shadow_fit {mode!r}; use one of {SHADOW_FIT_MODES}")
+    lo, hi = np.percentile(verts, [2.0, 98.0], axis=0)
+    centre = 0.5 * (lo + hi)
+    radius = 1.05 * float(np.linalg.norm(hi - lo) * 0.5)
+    return centre, max(radius, 1e-3)
+
+
 def _euler(rot: np.ndarray) -> np.ndarray:
     x, y, z = (float(v) for v in rot)
     cx, sx = math.cos(x), math.sin(x)
@@ -484,6 +513,8 @@ def area_irradiance(
     radius: float,
     res: tuple[int, int],
     n_samples: int,
+    V: np.ndarray | None = None,
+    mode: str = "abs",
 ) -> np.ndarray:
     """Irradiance from a rectangular area emitter, sampled over its surface.
 
@@ -513,7 +544,15 @@ def area_irradiance(
             vec = Q - P
             d2 = np.maximum(np.einsum("ij,ij->i", vec, vec), 1e-6)
             L = vec / np.sqrt(d2)[:, None]
-            cos_s = np.maximum(np.einsum("ij,ij->i", N, L), 0.0)
+            nrm = N
+            if mode == "two_sided" and V is not None:
+                # capture soup has no consistent winding: flip the shading
+                # normal toward the viewer before the cosine, exactly as the
+                # sun/point path does
+                sgn = np.sign(np.einsum("ij,ij->i", N, V))
+                sgn[sgn == 0.0] = 1.0
+                nrm = N * sgn[:, None]
+            cos_s = np.maximum(np.einsum("ij,ij->i", nrm, L), 0.0)
             cos_l = np.maximum(-np.einsum("ij,ij->i", L, np.broadcast_to(n, L.shape)), 0.0)
 
             dist = max(float(np.linalg.norm(centre - Q)), 1e-3)
@@ -540,6 +579,7 @@ def shade_view(
     n_samples: int = 16,
     mode: str = "abs",
     indirect: np.ndarray | None = None,
+    shadow_fit: str = "full",
 ) -> dict:
     """Evaluate one rig through the rasterised G-buffer.
 
@@ -557,7 +597,7 @@ def shade_view(
     mask = fid >= 0
     img = np.zeros((H, W, 3), dtype=np.float32)
 
-    centre, radius = scene_bounds(verts)
+    centre, radius = shadow_bounds(verts, shadow_fit)
     tri = verts[faces]
     b = rast["bary"][:, mask].T
     P = np.einsum("mk,mkj->mj", b, tri[fid[mask]])
@@ -572,7 +612,8 @@ def shade_view(
         if lt["kind"] == "AREA":
             # proper rectangle sampling: the center-only point approximation is
             # wrong for a 2 m emitter that subtends a large solid angle
-            e, v_area = area_irradiance(P, N, lt, verts, faces, centre, radius, res, n_samples)
+            e, v_area = area_irradiance(P, N, lt, verts, faces, centre, radius, res,
+                                        n_samples, V=V, mode=mode)
             e = AREA_GAIN * e
             terms.append({"light": "AREA", "E": e, "vis": v_area})
             img[mask] += (albedo[fid[mask]] / math.pi) * e

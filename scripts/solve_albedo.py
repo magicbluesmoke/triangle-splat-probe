@@ -53,7 +53,8 @@ def psnr(a: np.ndarray, b: np.ndarray) -> float:
     return 10.0 * np.log10(1.0 / max(mse, 1e-12))
 
 
-def accumulate(gt: Path, rig: str, views: list[str], samples: int, mode: str, cache: Path | None = None):
+def accumulate(gt: Path, rig: str, views: list[str], samples: int, mode: str,
+               cache: Path | None = None, shadow_fit: str = "full"):
     """Pool every pixel of every training view into per-face normal equations.
 
     The pool takes ~90 s for 24 views, so it is cached on (gt, rig, samples,
@@ -81,7 +82,9 @@ def accumulate(gt: Path, rig: str, views: list[str], samples: int, mode: str, ca
         pixels = 0
         for view in views:
             img = srgb_to_linear(np.asarray(Image.open(gt / "gt" / f"{view}_{rig}.png").convert("RGB")))
-            out = sh.shade_view(verts, faces, cams[view], rigs[rig], res, np.zeros((n_faces, 3)), samples, mode)
+            out = sh.shade_view(verts, faces, cams[view], rigs[rig], res,
+                                np.zeros((n_faces, 3)), samples, mode,
+                                shadow_fit=shadow_fit)
             mask = out["mask"]
             fid = out["face_id"][mask]
             s = np.zeros((int(mask.sum()), 3))
@@ -115,12 +118,13 @@ def face_errors(albedo: np.ndarray, gt_albedo: np.ndarray, sel: np.ndarray) -> d
     }
 
 
-def relight(ctx: dict, albedo: np.ndarray, gt: Path, rig: str, views: int, samples: int, mode: str) -> dict:
+def relight(ctx: dict, albedo: np.ndarray, gt: Path, rig: str, views: int, samples: int,
+            mode: str, shadow_fit: str = "full") -> dict:
     out = []
     for view in sorted(ctx["cams"])[:views]:
         ref = np.asarray(Image.open(gt / "gt" / f"{view}_{rig}.png").convert("RGB")) / 255.0
         sh_out = sh.shade_view(ctx["verts"], ctx["faces"], ctx["cams"][view], ctx["rigs"][rig],
-                               ctx["res"], albedo, samples, mode)
+                               ctx["res"], albedo, samples, mode, shadow_fit=shadow_fit)
         pred = np.zeros_like(ref)
         pred[sh_out["mask"]] = encode_srgb(sh_out["rgb"][sh_out["mask"]])
         out.append({"view": view, "psnr_db": round(psnr(pred, ref), 2)})
@@ -131,7 +135,8 @@ def relight(ctx: dict, albedo: np.ndarray, gt: Path, rig: str, views: int, sampl
     }
 
 
-def holdout_error(ctx: dict, gt_albedo: np.ndarray, edges, lam: float, rng: np.random.Generator) -> dict:
+def holdout_error(ctx: dict, gt_albedo: np.ndarray, edges, lam: float,
+                  rng: np.random.Generator, solver: str = "direct") -> dict:
     """Zero the evidence of random well-observed faces and see if the prior rebuilds them.
 
     Well-observed faces are a fair stand-in for the low-evidence band: the fit
@@ -144,10 +149,24 @@ def holdout_error(ctx: dict, gt_albedo: np.ndarray, edges, lam: float, rng: np.r
     ata, atb = ctx["ata"].copy(), ctx["atb"].copy()
     ata[held] = 0.0
     atb[held] = 0.0
-    albedo = prior.solve(ata, atb, edges, lam, RIDGE) if lam > 0 else _plain(ata, atb)
+    albedo = solve_prior(ata, atb, edges, lam, solver)[0] if lam > 0 else _plain(ata, atb)
     held_mask = np.zeros(len(info), dtype=bool)
     held_mask[held] = True
     return face_errors(np.clip(albedo, 0.0, 1.0), gt_albedo, held_mask)
+
+
+def solve_prior(ata, atb, edges, lam: float, solver: str = "direct"):
+    """Solve the regularised normal equations; return (albedo, solver info).
+
+    "direct" is the exact sparse factorisation F1 shipped with (5,582 faces).
+    "amg" is smoothed-aggregation-preconditioned CG, which is what makes the
+    same equations solvable at capture scale: a 973k-face factorisation does not
+    fit in memory. `tests/test_albedo_prior.py` pins that the two agree on the
+    F1 mesh to 1e-6, so switching solver cannot change a reported number.
+    """
+    if solver == "amg":
+        return prior.solve_amg(ata, atb, edges, lam, RIDGE)
+    return prior.solve(ata, atb, edges, lam, RIDGE), {}
 
 
 def _plain(ata: np.ndarray, atb: np.ndarray) -> np.ndarray:
@@ -202,19 +221,23 @@ def main() -> int:
     ap.add_argument("--rig", default="A")
     ap.add_argument("--samples", type=int, default=16)
     ap.add_argument("--mode", default="one_sided")
+    ap.add_argument("--shadow-fit", choices=("full", "robust"), default="full",
+                    help="robust for captures whose floaters inflate the AABB")
     ap.add_argument("--relight-rig", default="B")
     ap.add_argument("--relight-views", type=int, default=6)
     ap.add_argument("--prior", choices=["laplacian", "none"], default="laplacian")
     ap.add_argument("--lam", default="auto", help="absolute information units, or 'auto' to sweep")
     ap.add_argument("--cache", default="out/.cache/albedo_pool")
     ap.add_argument("--no-cache", action="store_true")
+    ap.add_argument("--solver", choices=["direct", "amg"], default="direct",
+                    help="amg for capture-scale meshes: direct factorisation will not fit")
     ap.add_argument("--out", default="out/albedo_solve.json")
     args = ap.parse_args()
 
     gt = Path(args.gt)
     train_views = sorted(c["view"] for c in json.loads((gt / "cameras.json").read_text()))
     ctx = accumulate(gt, args.rig, train_views, args.samples, args.mode,
-                     None if args.no_cache else Path(args.cache))
+                     None if args.no_cache else Path(args.cache), args.shadow_fit)
     faces = ctx["faces"]
     n_faces = faces.shape[0]
     gt_albedo = sh.gt_albedo_from_soup(ctx["soup"].colors[:, :3])
@@ -244,15 +267,17 @@ def main() -> int:
             albedo = _plain(ctx["ata"], ctx["atb"])
             fill = {"unobserved_faces": int((~known).sum()), "median": None}
         else:
-            albedo = np.clip(prior.solve(ctx["ata"], ctx["atb"], edges, lam, RIDGE), 0.0, 1.0)
+            albedo = np.clip(solve_prior(ctx["ata"], ctx["atb"], edges, lam, args.solver)[0], 0.0, 1.0)
             albedo, fill = prior.fill_unobserved(albedo, ctx["ata"], faces, edges)
         row = {
             "lambda_rel": round(lam / cap, 6) if cap else 0.0,
             "lambda": lam,
             "all_seen": face_errors(albedo, gt_albedo, known),
             "weak_190": face_errors(albedo, gt_albedo, weak & known),
-            "heldout_faces": holdout_error(ctx, gt_albedo, edges, lam, np.random.default_rng(0)),
-            "relight": relight(ctx, albedo, gt, args.relight_rig, 3, args.samples, args.mode),
+            "heldout_faces": holdout_error(ctx, gt_albedo, edges, lam,
+                                           np.random.default_rng(0), args.solver),
+            "relight": relight(ctx, albedo, gt, args.relight_rig, 3, args.samples,
+                               args.mode, args.shadow_fit),
             "fill": fill,
         }
         sweep.append(row)
@@ -262,15 +287,18 @@ def main() -> int:
 
     chosen, flat = choose_lambda(sweep, prior_name=args.prior)
     best = chosen
-    final_albedo = (np.clip(prior.solve(ctx["ata"], ctx["atb"], edges, best["lambda"], RIDGE), 0.0, 1.0)
+    final_albedo = (np.clip(solve_prior(ctx["ata"], ctx["atb"], edges, best["lambda"],
+                                       args.solver)[0], 0.0, 1.0)
                     if best["lambda"] > 0 else _plain(ctx["ata"], ctx["atb"]))
     final_albedo, fill = prior.fill_unobserved(final_albedo, ctx["ata"], faces, edges) if best["lambda"] > 0 else (final_albedo, best["fill"])
-    full_relight = relight(ctx, final_albedo, gt, args.relight_rig, args.relight_views, args.samples, args.mode)
+    full_relight = relight(ctx, final_albedo, gt, args.relight_rig, args.relight_views,
+                           args.samples, args.mode, args.shadow_fit)
 
     report = {
         "gt": str(gt),
         "stats": stats,
         "prior": args.prior,
+        "solver": args.solver,
         "chosen_lambda": best["lambda"],
         "chosen_lambda_rel": best["lambda_rel"],
         "at_grid_edge": bool(best["lambda"] == max(r["lambda"] for r in sweep) and best["lambda"] > 0),

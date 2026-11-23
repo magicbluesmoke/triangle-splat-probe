@@ -5,15 +5,18 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import pytest
 
 from tsp.raster import encode_srgb
 from tsp.shade import (
     _jitter,
     _pcf_lit,
+    area_irradiance,
     cube_lit,
     gt_albedo_from_soup,
     parse_lights,
     scene_bounds,
+    shadow_bounds,
 )
 
 RIG_A = {
@@ -149,3 +152,68 @@ def test_pcf_outside_the_map_is_lit() -> None:
     depth = _flat_map(8.0)
     lit = _pcf_lit(np.array([[100.0, 0.0, -10.0]]), CAM, depth, RES, 4.0)
     assert lit[0] == 1.0
+
+
+def test_shadow_bounds_full_is_the_aabb_extent() -> None:
+    verts = np.array([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]])
+    c_full, r_full = shadow_bounds(verts, "full")
+    c_ref, r_ref = scene_bounds(verts)
+    assert np.allclose(c_full, c_ref)
+    assert np.isclose(r_full, r_ref)
+
+
+def test_shadow_bounds_robust_ignores_floaters() -> None:
+    """A handful of stray vertices must not decide the shadow-map footprint.
+
+    Room's AABB is 153 units wide against a room ~19 units across; framing the
+    AABB put a 0.4 m texel on a map that needs centimetres.
+    """
+    rng = np.random.default_rng(0)
+    room = rng.uniform(-5.0, 5.0, size=(2000, 3))
+    floaters = rng.uniform(-80.0, 80.0, size=(4, 3))
+    verts = np.vstack([room, floaters])
+    _, full_r = shadow_bounds(verts, "full")
+    centre, robust_r = shadow_bounds(verts, "robust")
+    assert full_r > 20.0
+    assert robust_r < 9.0
+    assert np.all(np.abs(centre) < 1.0)
+
+
+def test_shadow_bounds_rejects_unknown_mode() -> None:
+    verts = np.zeros((3, 3))
+    with pytest.raises(ValueError):
+        shadow_bounds(verts, "auto")
+
+
+def test_two_sided_area_light_lights_a_backfacing_surface() -> None:
+    """Capture soup has no consistent winding; a flipped normal must still light.
+
+    ``area_irradiance`` clamps cos(N, L) at zero, so a face wound the wrong way
+    is black under ``one_sided``. That is half the Room mesh, measured: 49% of
+    pixel normals are sign-flipped against Cycles' normal pass.
+    """
+    verts = np.array([[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]])
+    faces = np.array([[0, 1, 2]])
+    light = {
+        "kind": "AREA",
+        "pos": np.array([0.0, 0.0, 2.0]),
+        "power": 100.0,
+        "color": np.ones(3),
+        "size": 0.4,
+        "normal": np.array([0.0, 0.0, -1.0]),
+        "target": np.zeros(3),
+    }
+    P = np.array([[0.0, 0.0, 0.0]])
+    V = np.array([[0.0, 0.0, 1.0]])  # camera on the lit side
+    n_front = np.array([[0.0, 0.0, 1.0]])
+    n_back = -n_front
+    centre, radius = np.zeros(3), 3.0
+    e_front, _ = area_irradiance(P, n_front, light, verts, faces, centre, radius,
+                                 (32, 32), 4, V=V, mode="two_sided")
+    e_back, _ = area_irradiance(P, n_back, light, verts, faces, centre, radius,
+                                (32, 32), 4, V=V, mode="two_sided")
+    e_back_one_sided, _ = area_irradiance(P, n_back, light, verts, faces, centre, radius,
+                                          (32, 32), 4, V=V, mode="one_sided")
+    assert e_front[0, 0] > 0.0
+    assert np.allclose(e_back, e_front, rtol=1e-3)
+    assert e_back_one_sided[0, 0] == 0.0

@@ -81,3 +81,37 @@ def test_unobserved_component_takes_median():
     out, stats = ap.fill_unobserved(albedo, ata, faces, (i, j))
     assert np.allclose(out[2], [0.4, 0.4, 0.4])
     assert stats["unobserved_faces"] == 1
+
+
+def test_amg_matches_the_direct_solve_on_the_prior_system():
+    """Solver swap must be numerically invisible, or the F1 numbers change.
+
+    The direct factorisation is exact but its LU fill-in does not fit a
+    973k-face capture; AMG-preconditioned CG is the scalable path. This pins
+    that both answer the same normal equations.
+    """
+    faces = _strip(12)
+    n = faces.shape[0]
+    i, j = ap.face_adjacency(faces)
+    gt = np.tile(np.array([[0.2, 0.5, 0.8]]), (n, 1))
+    ata = np.full((n, 3), 1e3)
+    ata[4:8] = 0.0  # a shadowed band, so the prior actually does work
+    atb = np.pi ** -1 * ata * gt
+    lam = 1e2
+    direct = ap.solve(ata, atb, (i, j), lam, 1e-6)
+    amg, info = ap.solve_amg(ata, atb, (i, j), lam, 1e-6)
+    assert info["converged"] is True
+    assert max(info["rel_residual"]) < 1e-8
+    assert np.allclose(amg, direct, atol=1e-6)
+
+
+def test_amg_without_prior_is_the_closed_form():
+    faces = _strip(4)
+    n = faces.shape[0]
+    i, j = ap.face_adjacency(faces)
+    gt = np.tile(np.array([[0.1, 0.4, 0.7]]), (n, 1))
+    ata = np.full((n, 3), 1e4)
+    atb = np.pi ** -1 * ata * gt
+    amg, info = ap.solve_amg(ata, atb, (i, j), 0.0, 1e-6)
+    assert np.allclose(amg, gt, atol=1e-8)
+    assert info["converged"] is True

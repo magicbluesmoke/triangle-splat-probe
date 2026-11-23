@@ -95,6 +95,56 @@ def solve(
     return out
 
 
+def solve_amg(
+    ata: np.ndarray,
+    atb: np.ndarray,
+    edges: tuple[np.ndarray, np.ndarray],
+    lam: float,
+    ridge: float,
+    rtol: float = 1e-9,
+    maxiter: int = 200,
+) -> tuple[np.ndarray, dict]:
+    """Normal equations solved by algebraic-multigrid-preconditioned CG.
+
+    Jacobi-preconditioned CG is not enough on this operator: the per-face
+    information ``w`` spans several orders of magnitude, so on the 5,582-face GT
+    it stalls at a 3.5e-3 relative residual after n**0.5*4 iterations, which is
+    a 0.9 albedo error on the worst face — worse than the prior is meant to fix.
+    The Laplacian is exactly the kind of operator smoothed aggregation is built
+    for, and it keeps the iteration count roughly mesh-size independent, which
+    is what makes the 973k-face capture affordable.
+    """
+    import pyamg
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.linalg import cg
+
+    n, ch = ata.shape
+    Lt = laplacian(n, *edges).tocsr() if lam > 0.0 else None
+    out = np.empty((n, ch), dtype=np.float64)
+    info: dict = {"code": [], "rel_residual": [], "converged": True, "levels": []}
+    for c in range(ch):
+        w = ata[:, c]
+        a_obs = np.pi * atb[:, c] / np.maximum(w, 1e-12)
+        floor = NULL_RIDGE * float(np.median(w[w > 0])) if (w > 0).any() else NULL_RIDGE
+        A = csr_matrix((w + floor, (np.arange(n), np.arange(n))), shape=(n, n))
+        if Lt is not None:
+            A = A + lam * Lt
+        ml = pyamg.smoothed_aggregation_solver(A, max_coarse=500, symmetry="symmetric")
+        info["levels"].append(len(ml.levels))
+        x0 = np.clip(a_obs, 0.0, 1.0) if (w > 0).any() else np.full(n, 0.5)
+        b = w * a_obs
+        x, code = cg(A, b, x0=x0, rtol=rtol, atol=0.0, maxiter=int(maxiter),
+                     M=ml.aspreconditioner())
+        if code != 0:
+            info["converged"] = False
+        info["code"].append(int(code))
+        info["rel_residual"].append(
+            float(np.linalg.norm(b - A @ x) / max(np.linalg.norm(b), 1e-30))
+        )
+        out[:, c] = x
+    return out, info
+
+
 def components(faces: np.ndarray, edges: tuple[np.ndarray, np.ndarray]) -> np.ndarray:
     """Face connected-component labels (union-find over the edge list)."""
     n = faces.shape[0]

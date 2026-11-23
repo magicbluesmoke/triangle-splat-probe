@@ -612,10 +612,12 @@ src/tsp/metrics.py      PSNR, SSIM, albedo RMSE, normal angular error
 src/tsp/config.py       paths from env with fallbacks
 blender/render_soup.py  F0: soup -> lit / albedo / normal / alpha-coverage renders
 blender/build_synthetic.py  F1: ground-truth scene, rigs, views
+blender/render_rigs.py  F2: render any soup from cameras.json + rigs.json (direct-only)
 scripts/analyze_f0.py   F0 shading report
 scripts/analyze_coverage.py  holes, silhouette parts, faceting, before/after deltas
 scripts/validate_raster.py   rasteriser vs Blender albedo/normal passes, per view
 scripts/validate_rayraster.py  Embree vs scanline: agreement per view, timing, Room scale
+scripts/build_room_f2.py  F2: camera ring + two rigs for the Room capture, optional GT render
 scripts/shade_validate.py    shaded GT albedo vs Cycles beauty, per view and rig
 scripts/solve_albedo.py      per-face albedo solve, lambda sweep, held-out relight
 scripts/ambient_const.py     scalar/occlusion/dark-fill ambient family fit, view split
@@ -635,7 +637,9 @@ No ROCm: the F1 scene is 5,582 triangles, so CPU is the cheap path.
 The optional one-bounce cache needs `uv pip install --python .venv/bin/python trimesh embreex`
 (`pip install -e .[indirect]` also works); `tsp.indirect` imports it lazily. The same two packages
 back the Embree geometry backend (`TSP_RASTER_BACKEND=embree|auto`); without them the scanline
-backend is the only option and remains the default.
+backend is the only option and remains the default. The capture-scale path also needs `pyamg`
+(`pip install -e .[capture]`) for the albedo solve: a 973k-face sparse factorisation does not fit
+in memory, while AMG-preconditioned CG converges to the same answer in seconds.
 
 ## Run
 

@@ -13,6 +13,7 @@ dependencies = ["numpy>=1.26", "pillow>=10", "scikit-image>=0.22", "scipy>=1.11"
 dev = ["pytest>=8"]
 fit = ["torch>=2.4"]  # CPU wheels are enough: the F1 scene is 5.6k triangles
 indirect = ["trimesh>=4", "embreex>=4"]  # one-bounce cache pair visibility
+capture = ["trimesh>=4", "embreex>=4", "pyamg>=5"]  # F2: ray raster + AMG albedo solve
 
 [tool.setuptools.packages.find]
 where = ["src"]
