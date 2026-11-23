@@ -75,7 +75,8 @@ Cycles CPU, no display server). What exists and runs:
 | F5 frame cost (`scripts/f5_frametime.py`) | measured | 973k faces: 4.9 s/frame sun at 640x480, 35.7 s two-point at 1080p |
 | F6 GPU frame cost (`scripts/f6_gpu_probe.py`) | measured | Room 973k: 11.1 ms sun-only, 50.2 ms 3x3 PCF, 142.8 ms PCSS at 640x480 |
 | F6 GPU channel match (`scripts/f6_validate.py`) | gate fails, named | N.L exact (corr 1.0000); penumbra MAE 0.102 puts v000/v022 at 25.6/25.8 dB, v006/v014 pass |
-| F7 second scene (`scripts/build_garden_f7.py`) | blocked at pre-check, measured | Garden GT is unreachable for the model: 16.1 dB rig A / 7.5 dB rig B, sun reaches 1.6% of faces |
+| F7 Garden pre-check (`scripts/build_garden_f7.py`) | blocked, measured | model 16.1 dB rig A / 7.5 dB rig B vs the Garden's own render; sun reaches 1.6% of faces |
+| F7 second class (`--class hall`) | **transfers** | albedo 2.50% median (room 3.18%), relight 30.93 dB (room 32.36); lambda selector not identified at 46% coverage |
 | Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (123 tests) |
 | Smoke harness with regression guards | working | `./scripts/smoke.sh` -> SMOKE OK, includes raster validation |
 
@@ -777,7 +778,7 @@ compute-shader ray marcher over an acceleration structure — not a better
 filter. For static lights the earlier baked-irradiance path (F5) sidesteps
 visibility entirely and keeps the 11 ms frame.
 
-### F7 — second scene, and the pre-check that stopped it
+### F7 pre-check — why the Garden cannot answer it
 
 Every accuracy number in F1-F6 comes from one synthetic room. The design doc's
 next experiment was to repeat the relight protocol on a different geometry
@@ -833,6 +834,67 @@ the documented limit of the shadow-mapped visibility model, not as evidence
 about the per-face representation. Do not run `solve_albedo.py` on this
 dataset: it would fit the model's own visibility error and report it as albedo
 error.
+
+
+### F7 — the second class: a 12 m hall with columns
+
+`blender/build_synthetic.py --class hall` builds the set the transfer question
+needs: 12.0 x 5.0 x 3.6 instead of the room's 5.2 cube, five 48-sided columns
+down the length, a raised platform with a torus, and two materials the room
+does not have. Same two-step discipline as `gt24_flat`: build and export the
+soup, then re-render the GT from that soup, so the solver and the renderer see
+byte-identical geometry. Cameras orbit at radius d/2 = 2.5 (a ring larger than
+that would put cameras behind the back wall and film its exterior while still
+producing plausible-looking images), target 1.26 = 0.35 h, 24 views.
+
+Rigs are the room's, verbatim - same two lighting conditions, not re-anchored.
+A sweep at 2.5x and 4x the fill energies moved the covered-pixel black fraction
+by two points and raised clipping (v018_A 0.59 -> 0.65), so the darkness is
+open front, not under-exposure, and rescaling would have bought nothing while
+breaking the "same conditions" claim. The hall's two dead views (mean 0.02, 96%
+black) are cameras looking out through the open end; they carry no mask and
+contribute no equations.
+
+Same solve, same flags as the room control (`--solver direct --relight-rig B
+--relight-views 6`), 6.4 minutes each:
+
+| metric | room (5,582 faces) | hall (6,346 faces) |
+|---|---|---|
+| faces seen by rig A | 4,308 (77%) | 2,922 (46%) |
+| shared-edge pairs | 8,365 | 9,511 |
+| albedo median rel err | 3.18% | **2.50%** |
+| albedo p90 rel err | 4.93% | **2.93%** |
+| weak-190 median | 3.28% | 2.50% |
+| held-out relight, 6 views | 32.36 dB | **30.93 dB** |
+| chosen lambda (x median ata) | 1e3 | 1e4 |
+
+The room control reproduces the published 3.18% / 32.36 dB exactly before the
+hall is read, so the two columns are the same measurement.
+
+**The solve transfers.** Albedo error is lower on the harder scene and the
+held-out relight loses 1.4 dB, inside the F1 gate (relight within 3 dB of the
+model's own ceiling). That ceiling, measured by shading the hall with its true
+faces under the same protocol: rig A median 28.88 dB (28.42-30.94 across the
+six views), rig B 30.46 (28.46-31.03), against the room's 32.10 / 31.14. The
+hall's A ceiling sits 3.2 dB lower because five columns throw contact shadows
+onto a 2.5 m camera ring and the shadow-mapped visibility approximates them;
+the fitted solve reaches 30.93 dB on rig B, 0.5 dB above that rig's own ceiling,
+which is what a fit does when it can absorb part of the model's error.
+
+One thing did not transfer cleanly, and it is the lambda selector, not the
+solve. On the room the held-out curve turns up at 1e4 (0.021 -> 0.046) and the
+minimum sits well inside the grid. On the hall the two criteria point in
+opposite directions: held-out error keeps falling to the grid edge (0.1695 at
+lam 0, 0.0227 at 1e2, 0.0062 at 1e6 - no interior minimum), while the weak-band
+error bottoms at 1e1 (0.0226) and then flattens at 0.0250. With 46% of faces
+seen instead of 77%, smoothing toward neighbours always helps a held-out sample,
+so the criterion stops discriminating. The selector's guard landed on 1e4; the
+albedo error is flat from 1e1 to 1e6 (2.35% to 2.50%) and the sweep's relight
+proxy moves 0.1 dB across the whole range, so the outcome is insensitive here -
+but the *selection rule* is not identified on a half-observed scene and should
+not be quoted as a tuned constant. If a third class shows the same, the rule
+needs a criterion that does not rely on an interior minimum existing
+(evidence-weighted smoothing strength, calibrated against coverage).
 
 ## Known gaps
 
@@ -943,16 +1005,19 @@ error.
    at 640x480) and accept a shadow-map approximation only for moving ones. Do not spend another
    pass tuning PCF.
 
-7. **F7's Garden pre-check failed; the transfer question needs a different
-   second scene.** The model scores 16.1/7.5 dB against the Garden's own Cycles
-   render before any solving, with the Room control landing on F2's 24.6 dB
-   ceiling in the same code - so the Garden's visibility is outside what a
-   shadow-mapped model can represent (the sun reaches 1.6% of faces, and a
-   buried area light reads as fully occluded). Do not fit albedo there. Next
-   candidate: a second *synthetic* class from `blender/build_synthetic.py`
-   (different topology, same authored albedo and clean winding), which answers
-   "does the solve transfer" without mixing in a visibility failure; keep the
-   Garden as the documented limit of the capture path.
+7. **The hall answered the transfer question; the lambda selector did not.**
+   The same protocol on `--class hall` gives 2.50% median albedo error and 30.93
+   dB held-out relight against the room's 3.18% / 32.36 dB, both inside the F1
+   gate - the representation transfers to a different topology class. The open
+   item is the *selection rule*: at 46% face coverage the held-out curve falls
+   monotonically to the grid edge, so it no longer identifies a lambda, and the
+   chosen 1e4 is a guard artifact rather than a tuned constant (the outcome is
+   flat across 1e1-1e6, so nothing measured is wrong, but the rule is not
+   validated). Next: either a third class to see whether the turnover returns
+   with coverage, or replace the criterion with an evidence-weighted smoothing
+   strength that does not need a minimum to exist. The Garden stays out of this:
+   its pre-check (16.1 / 7.5 dB, sun on 1.6% of faces) shows the visibility
+   model fails before albedo is involved.
 
 ## Layout
 
@@ -981,6 +1046,7 @@ scripts/indirect_gate.py     one-bounce cache gate with a fitted effective coeff
 scripts/f6_gpu_probe.py     GPU frame: geometry / sun / shadow-map timing on a soup
 scripts/f6_validate.py      one-process CPU-vs-GPU channel gate: luminance, N.L, visibility
 scripts/build_garden_f7.py  F7: Garden cameras/rigs + GT, and its pre-check
+blender/build_synthetic.py  --class room|hall: authored-albedo sets with GT
 blender/render_calib.py      one light at a time, for unit calibration
 scripts/collect_evidence.py  copies the cited reports into evidence/ + sha256 manifest
 scripts/smoke.sh        end-to-end check
@@ -1023,6 +1089,12 @@ DRI_PRIME=1 .venv/bin/python scripts/f6_validate.py              # GPU vs CPU ch
 DRI_PRIME=1 .venv/bin/python scripts/f6_gpu_probe.py \
   --scene data/external/room.npz --cams data/external/room_f2/cameras.json  # GPU frame cost
 .venv/bin/python scripts/build_garden_f7.py --render                       # F7 dataset + Cycles GT
+$BLENDER_BIN --background --python blender/build_synthetic.py -- \
+  --class hall --out data/f7_hall --views 24 --no-specular                    # F7 second class
+$BLENDER_BIN --background --python blender/build_synthetic.py -- \
+  --class hall --soup data/f7_hall/scene.npz --out data/f7_hall --views 24 --no-specular
+.venv/bin/python scripts/solve_albedo.py --gt data/f7_hall --rig A \
+  --relight-rig B --relight-views 6 --solver direct --out out/f7_hall_solve.json
 ```
 
 ## Handoff format

@@ -37,6 +37,7 @@ def test_manifest_matches_the_files_on_disk():
         "f6_validate.json",
         "f6_gpu_pcf.json",
         "f6_gpu_pcss.json",
+        "f7_hall_solve.json",
     }
     for rec in manifest["files"]:
         digest = hashlib.sha256((EV / rec["file"]).read_bytes()).hexdigest()
@@ -173,3 +174,28 @@ def test_f6_timing_report_backs_the_shadow_cost_claim():
         assert pcss[("geometry", r)] < 0.5 * pcss[("sun_direct", r)]
     # at 1080p the fragment work dwarfs the draw
     assert pcss[("geometry", (1920, 1080))] < 0.1 * pcss[("sun_direct", (1920, 1080))]
+
+
+def test_f7_hall_report_backs_the_transfer_claim():
+    """README claims the second class transfers: lower albedo error, relight within 3 dB."""
+    hall = load("f7_hall_solve.json")
+    room = load("albedo_solve_flat.json")
+
+    # same protocol, so the two reports must be directly comparable
+    assert hall["stats"]["faces"] > room["stats"]["faces"], "the hall is the larger class"
+    assert hall["albedo_median_rel_err"] < room["albedo_median_rel_err"], "transfer claim: hall error lower"
+    assert hall["relight_median_db"] > room["relight_median_db"] - 3.0, (
+        "F1 gate: held-out relight within 3 dB of the room"
+    )
+
+    # the lambda caveat in the README: no interior minimum, so a future run whose
+    # held-out minimum moves inside the grid contradicts the text
+    sweep = [r for r in hall["sweep"] if r["heldout_faces"]["faces"]]
+    holdout = [r["heldout_faces"]["median_rel_err"] for r in sweep]
+    argmin = min(range(len(holdout)), key=holdout.__getitem__)
+    assert argmin == len(holdout) - 1, "README says the hall's held-out minimum is at the grid edge, not inside it"
+    weak = [r["weak_190"]["median_rel_err"] for r in sweep]
+    assert min(range(len(weak)), key=weak.__getitem__) < argmin, "README says the weak-band minimum is interior"
+    assert hall["chosen_lambda_rel"] > room["chosen_lambda_rel"], "README says the guard lands higher on the hall"
+    relight = [r["relight"]["median_db"] for r in sweep]
+    assert max(relight) - min(relight) < 0.2, "README says the sweep relight proxy is flat"

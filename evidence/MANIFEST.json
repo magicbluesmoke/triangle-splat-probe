@@ -1,6 +1,6 @@
 {
-  "commit": "7393a1e",
-  "collected_utc": "2026-11-23T03:48:18+00:00",
+  "commit": "0fdda9f",
+  "collected_utc": "2026-11-23T05:22:22+00:00",
   "files": [
     {
       "file": "verdict.json",
@@ -78,6 +78,13 @@
       "bytes": 1892,
       "sha256": "503f6427c9c55b7946fcf55c482345c8744673e07a5ed494be19d6d47be7c472",
       "source_mtime": "2026-11-23T03:45:16+00:00"
+    },
+    {
+      "file": "f7_hall_solve.json",
+      "source": "out/f7_hall_solve.json",
+      "bytes": 17994,
+      "sha256": "c914fa9d4273eb118da457c73bf67226ef05b033303b3465be7e312289a30994",
+      "source_mtime": "2026-11-23T05:16:43+00:00"
     }
   ]
 }

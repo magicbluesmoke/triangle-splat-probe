@@ -36,6 +36,15 @@ from tsp.off_io import TriangleSoup, save_npz
 
 ROOM = {"w": 5.2, "d": 5.2, "h": 2.6}
 
+# Second geometry class for F7. Same open-top / open-front set convention as the
+# room (a ceiling or a back wall behind the camera would block the sun, which is
+# what rig A is for), but a different class: 12 x 5 x 3.6 instead of 5.2 cubed,
+# five columns down the length, a raised platform, and a longer face-size tail
+# from 48-sided cylinders meeting flat walls. The answer F7 wants is whether the
+# albedo solve and the prior transfer to this, not whether the room repeats.
+HALL = {"w": 12.0, "d": 5.0, "h": 3.6}
+CLASSES = {"room": ROOM, "hall": HALL}
+
 # Dielectric specular level of the Principled BSDF. The probe's shading model is
 # pure Lambertian, so a specular lobe in the GT shows up as a Fresnel rim the
 # analytic model cannot reproduce (6x error at grazing incidence). Zero it for
@@ -51,6 +60,10 @@ MATERIALS = [
     ("green", (74, 140, 84), 0.70),
     ("gold", (204, 164, 62), 0.20),
     ("white", (240, 240, 236), 0.60),
+    # hall-only: a second class should not reuse the room's palette exactly, or
+    # a material-clustered report cannot tell the two sets apart
+    ("stone", (198, 198, 196), 0.80),
+    ("ochre", (168, 120, 64), 0.60),
 ]
 
 
@@ -117,6 +130,32 @@ def build_room():
         add_primitive("torus", (0.0, -0.9, 0.8), (0.45, 0.45, 0.45), mats["green"]),
         add_primitive("cylinder", (0.95, -0.55, 0.35), (0.28, 0.28, 0.35), mats["gold"]),
         add_primitive("cone", (-0.95, 0.6, 0.45), (0.35, 0.35, 0.45), mats["white"]),
+    ]
+    return mat_mats(mats), objects
+
+
+def build_hall():
+    """Long hall with columns: same set convention, different topology class."""
+    mats = {name: make_material(name, rgb, rough) for name, rgb, rough in MATERIALS}
+    w, d, h = HALL["w"], HALL["d"], HALL["h"]
+    add_plane("floor", max(w, d) * 1.5, (0, 0, 0), (0, 0, 0), mats["floor"])
+    add_plane("wall_back", max(w, d) * 1.5, (0, d / 2, h / 2), (math.pi / 2, 0, 0), mats["wall"])
+    # no front wall: the camera films the length of the hall from the open end
+    add_plane("wall_left", max(w, d) * 1.5, (-w / 2, 0, h / 2), (math.pi / 2, 0, math.pi / 2), mats["wall"])
+    add_plane("wall_right", max(w, d) * 1.5, (w / 2, 0, h / 2), (math.pi / 2, 0, -math.pi / 2), mats["wall"])
+
+    objects = []
+    # five columns down the length: 48-sided cylinders against flat walls give
+    # the face-size distribution the room does not have
+    for i, x in enumerate((-3.6, -1.8, 0.0, 1.8, 3.6)):
+        objects.append(add_primitive("cylinder", (x, 0.55, h / 2), (0.32, 0.32, h / 2),
+                                     mats["stone" if i % 2 else "wall"]))
+    objects += [
+        add_primitive("cube", (-3.4, -0.9, 0.15), (2.2, 1.6, 0.3), mats["stone"]),
+        add_primitive("torus", (-3.4, -0.9, 0.75), (0.55, 0.55, 0.55), mats["ochre"]),
+        add_primitive("cone", (3.2, -1.0, 0.45), (0.5, 0.5, 0.45), mats["red"]),
+        add_primitive("sphere", (1.5, -1.2, 0.42), (0.42, 0.42, 0.42), mats["green"]),
+        add_primitive("cube", (2.6, 0.1, 0.35), (0.7, 0.7, 0.7), mats["blue"]),
     ]
     return mat_mats(mats), objects
 
@@ -389,7 +428,10 @@ def main() -> int:
     ap.add_argument("--res", default="640x480")
     ap.add_argument("--samples", type=int, default=64)
     ap.add_argument("--flat-samples", type=int, default=4)
-    ap.add_argument("--dist", type=float, default=2.6)
+    ap.add_argument("--class", dest="cls", choices=sorted(CLASSES), default="room",
+                    help="which synthetic geometry class to build (F7 needs a second one)")
+    ap.add_argument("--dist", type=float, default=None,
+                    help="camera ring radius; defaults to the class's open half-depth")
     ap.add_argument("--no-specular", action="store_true", help="zero the Principled specular lobe (Lambertian GT)")
     ap.add_argument("--only-view", type=int, default=None, help="render just this view index (debug)")
     ap.add_argument("--both-rigs", action="store_true", default=True)
@@ -403,6 +445,10 @@ def main() -> int:
         global SPECULAR_IOR
         SPECULAR_IOR = 0.0
 
+    setcfg = CLASSES[args.cls]
+    if args.dist is None:
+        # ring radius = open half-depth, so no camera ever crosses a wall
+        args.dist = setcfg["d"] / 2.0
     W, H = (int(x) for x in args.res.lower().split("x"))
     out = Path(args.out)
     (out / "gt").mkdir(parents=True, exist_ok=True)
@@ -414,6 +460,8 @@ def main() -> int:
         soup_shaded = soup_obj.data.materials[0]
         scene_stats = {"soup": str(args.soup), "faces": len(soup_obj.data.polygons)}
         (out / "scene.npz").write_bytes(Path(args.soup).read_bytes())
+    elif args.cls == "hall":
+        build_hall()
     else:
         build_room()
 
@@ -424,6 +472,10 @@ def main() -> int:
     bpy.context.scene.world = world
 
     scene_stats = {"soup": str(args.soup)} if soup_mode else export_soup(out / "scene.npz")
+    (out / "frame.json").write_text(json.dumps({
+        "class": args.cls, "dims": setcfg, "dist": args.dist,
+        "camera_target_z": setcfg["h"] * 0.35,
+    }, indent=2) + "\n")
 
     rigs = [rig_a(), rig_b()]
     (out / "rigs.json").write_text(json.dumps(rigs, indent=2))
@@ -436,11 +488,11 @@ def main() -> int:
     for i in range(args.views):
         az = 360.0 * i / args.views
         el = 8.0 + 10.0 * math.sin(math.radians(360.0 * i / args.views))
-        cam = add_camera(az, el, args.dist)
+        cam = add_camera(az, el, args.dist, target=(0, 0, setcfg["h"] * 0.35))
         cam.data.clip_end = 100.0
         # A camera outside the set wall films the wall's exterior and silently
         # ruins the GT (it happened: dist 2.6 with walls at +-1.8).
-        half_w, half_d = ROOM["w"] / 2.0, ROOM["d"] / 2.0
+        half_w, half_d = setcfg["w"] / 2.0, setcfg["d"] / 2.0
         if abs(cam.location.x) > half_w or cam.location.y > half_d:
             msg = (
                 f"camera {i} at {tuple(round(v, 2) for v in cam.location)} is outside the "
