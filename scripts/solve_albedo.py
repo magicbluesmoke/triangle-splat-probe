@@ -22,6 +22,7 @@ beauty renders are the held-out relight check.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 
@@ -73,9 +74,13 @@ def accumulate(gt: Path, rig: str, views: list[str], samples: int, mode: str,
 
     # shadow_fit is part of the key: reframing the shadow map changes every
     # pooled irradiance, and a cache that ignored it would silently mix models.
+    # The view subset is part of it too: a leave-views-out split pools a
+    # different 12 views than the full run, and a cache keyed only on the scene
+    # would hand the split solver the full pool's normal equations.
+    view_key = hashlib.sha1(",".join(sorted(views)).encode()).hexdigest()[:8]
     key = cache and cache.with_name(
         f"{cache.stem}_{SHADE_CACHE_VERSION}_{gt.name}_{rig}_s{samples}_{mode}"
-        f"_{shadow_fit}.npz"
+        f"_{shadow_fit}_v{len(views)}-{view_key}.npz"
     )
     if key and key.exists():
         z = np.load(key)
@@ -250,6 +255,9 @@ def main() -> int:
     ap.add_argument("--relight-views", type=int, default=6)
     ap.add_argument("--prior", choices=["laplacian", "none"], default="laplacian")
     ap.add_argument("--lam", default="auto", help="absolute information units, or 'auto' to sweep")
+    ap.add_argument("--smoothing-length", type=float, default=None,
+                    help="set lambda from a smoothing length in metres (the F8 rule) "
+                         "instead of sweeping; F8 shipped 2.0")
     ap.add_argument("--cache", default="out/.cache/albedo_pool")
     ap.add_argument("--no-cache", action="store_true")
     ap.add_argument("--solver", choices=["direct", "amg"], default="direct",
@@ -277,7 +285,15 @@ def main() -> int:
 
     sweep = []
     cap = float(np.median(ctx["ata"][known])) if known.any() else 1.0
-    if args.prior == "none":
+    length_stat = None
+    if args.smoothing_length is not None:
+        lam_rel_len, length_stat = prior.smoothing_length_lambda(
+            ctx["verts"], faces, edges, ctx["ata"], ctx["seen"], args.smoothing_length)
+        lams = [lam_rel_len]
+        print(f"smoothing length {args.smoothing_length} m -> lambda_rel {lam_rel_len:.4g} "
+              f"(spacing {length_stat.get('spacing_m')} m, deg {length_stat.get('median_degree')})",
+              flush=True)
+    elif args.prior == "none":
         lams = [0.0]
     elif args.lam == "auto":
         lams = SWEEP
@@ -323,6 +339,8 @@ def main() -> int:
         "prior": args.prior,
         "solver": args.solver,
         "adjacency": args.adjacency,
+        "lambda_rule": "smoothing_length" if args.smoothing_length is not None else "sweep",
+        "smoothing_length": length_stat,
         "chosen_lambda": best["lambda"],
         "chosen_lambda_rel": best["lambda_rel"],
         "at_grid_edge": bool(best["lambda"] == max(r["lambda"] for r in sweep) and best["lambda"] > 0),

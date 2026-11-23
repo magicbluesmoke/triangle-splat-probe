@@ -38,6 +38,9 @@ ALLOWLIST = (
     "f6_gpu_pcss.json",  # F6 GPU frame cost, PCSS shadow map
     "f7_hall_solve.json",  # F7 second class: sweep, chosen lambda, held-out relight
     "f7_gallery_solve.json",  # F7 third class: the held-out minimum at zero prior
+    "f8_atrium_sweep.json",  # F8 fourth class: full sweep + oracle argmin
+    "f8_atrium_length.json",  # F8 the smoothing-length rule on a class it never saw
+    "f8_selectors.json",  # F8 the two rejected selectors, with the curves that reject them
 )
 
 ROOT = Path(__file__).resolve().parents[1]

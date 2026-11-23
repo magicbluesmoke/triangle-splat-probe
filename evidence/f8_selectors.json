@@ -1,0 +1,239 @@
+{
+  "why": "F8: two candidates for choosing lambda without albedo ground truth, both measured and rejected",
+  "criterion_1_heldout_view_residual": {
+    "script": "scripts/f8_lambda_rule.py",
+    "measured_on": "f7_gallery, train even views, test odd views, 2 held-out views",
+    "cv_argmin_lambda_rel": 10.0,
+    "cv_p90_at_argmin": 0.8299,
+    "albedo_oracle_lambda_rel": 30000.0,
+    "albedo_p90_at_oracle": 0.0736,
+    "rejected_because": "relight PSNR is flat in lambda on every class, so the view residual cannot see over-smoothing",
+    "relight_flatness": {
+      "room": {
+        "relight_db_min": 32.61,
+        "relight_db_max": 32.67,
+        "spread_db": 0.06,
+        "albedo_p90_min": 0.0493,
+        "albedo_p90_argmin_lambda_rel": 1000.0
+      },
+      "hall": {
+        "relight_db_min": 29.17,
+        "relight_db_max": 29.26,
+        "spread_db": 0.09,
+        "albedo_p90_min": 0.0267,
+        "albedo_p90_argmin_lambda_rel": 1000.0
+      },
+      "gallery": {
+        "relight_db_min": 30.56,
+        "relight_db_max": 31.15,
+        "spread_db": 0.59,
+        "albedo_p90_min": 0.0765,
+        "albedo_p90_argmin_lambda_rel": 10000.0
+      }
+    }
+  },
+  "criterion_2_half_split_stability": {
+    "script": "out/halfsplit_probe.py",
+    "classes": [
+      {
+        "class": "gt24_flat",
+        "split_argmin_lambda_rel": 1000000.0,
+        "albedo_oracle_lambda_rel": 1000.0,
+        "split_p90_curve": [
+          [
+            0.0,
+            0.06931
+          ],
+          [
+            0.0001,
+            0.106
+          ],
+          [
+            0.001,
+            0.07847
+          ],
+          [
+            0.01,
+            0.05116
+          ],
+          [
+            0.1,
+            0.03018
+          ],
+          [
+            1.0,
+            0.01638
+          ],
+          [
+            10.0,
+            0.00705
+          ],
+          [
+            100.0,
+            0.00341
+          ],
+          [
+            1000.0,
+            0.00186
+          ],
+          [
+            10000.0,
+            0.001
+          ],
+          [
+            30000.0,
+            0.00092
+          ],
+          [
+            100000.0,
+            0.00088
+          ],
+          [
+            1000000.0,
+            0.00086
+          ]
+        ]
+      },
+      {
+        "class": "f7_hall",
+        "split_argmin_lambda_rel": 100000.0,
+        "albedo_oracle_lambda_rel": 1000.0,
+        "split_p90_curve": [
+          [
+            0.0,
+            0.17299
+          ],
+          [
+            0.0001,
+            0.22624
+          ],
+          [
+            0.001,
+            0.18176
+          ],
+          [
+            0.01,
+            0.14114
+          ],
+          [
+            0.1,
+            0.09477
+          ],
+          [
+            1.0,
+            0.05553
+          ],
+          [
+            10.0,
+            0.02453
+          ],
+          [
+            100.0,
+            0.008
+          ],
+          [
+            1000.0,
+            0.00288
+          ],
+          [
+            10000.0,
+            0.00168
+          ],
+          [
+            30000.0,
+            0.00151
+          ],
+          [
+            100000.0,
+            0.00148
+          ],
+          [
+            1000000.0,
+            0.00151
+          ]
+        ]
+      },
+      {
+        "class": "f7_gallery",
+        "split_argmin_lambda_rel": 10000.0,
+        "albedo_oracle_lambda_rel": 10000.0,
+        "split_p90_curve": [
+          [
+            0.0,
+            0.59878
+          ],
+          [
+            0.0001,
+            0.61412
+          ],
+          [
+            0.001,
+            0.61352
+          ],
+          [
+            0.01,
+            0.60209
+          ],
+          [
+            0.1,
+            0.50902
+          ],
+          [
+            1.0,
+            0.34584
+          ],
+          [
+            10.0,
+            0.16528
+          ],
+          [
+            100.0,
+            0.06199
+          ],
+          [
+            1000.0,
+            0.02639
+          ],
+          [
+            10000.0,
+            0.01926
+          ],
+          [
+            30000.0,
+            0.02195
+          ],
+          [
+            100000.0,
+            0.0277
+          ],
+          [
+            1000000.0,
+            0.04941
+          ]
+        ]
+      }
+    ],
+    "rejected_because": "two disjoint solves agree best when the prior erases the difference between them; argmin runs to the grid edge on 2 of 3 classes"
+  },
+  "criterion_3_smoothing_length": {
+    "shipped": "lam_rel = (L/spacing)^2/median_degree via --smoothing-length",
+    "L_m": 2.0,
+    "predictions": {
+      "room": 1342.5,
+      "hall": 985.9,
+      "gallery": 1579.4,
+      "atrium": 210.5
+    },
+    "atrium": {
+      "oracle_lambda_rel": 10000.0,
+      "oracle_p90": 0.0743,
+      "rule_lambda_rel": 210.55,
+      "rule_p90": 0.0964,
+      "regret_p90": 0.0221,
+      "rule_relight_db": 26.98,
+      "oracle_relight_db": 25.52,
+      "implied_length_m_at_oracle": 13.8
+    },
+    "verdict": "parameterisation ships; no automatic selector transfers"
+  }
+}

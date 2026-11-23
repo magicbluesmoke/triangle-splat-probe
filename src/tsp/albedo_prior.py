@@ -221,6 +221,53 @@ def components(faces: np.ndarray, edges: tuple[np.ndarray, np.ndarray]) -> np.nd
     return label
 
 
+def smoothing_length_lambda(
+    verts: np.ndarray,
+    faces: np.ndarray,
+    edges: tuple[np.ndarray, np.ndarray],
+    ata: np.ndarray,
+    seen: np.ndarray,
+    length_m: float,
+) -> tuple[float, dict]:
+    """Relative lambda for a stated smoothing length in metres.
+
+    ``lambda`` in the normal equations carries information units, so a swept
+    value transfers between scenes only by accident. The prior's reach is
+    geometric: minimising ``sum w (a-a_obs)^2 + lam * sum (a_i-a_j)^2`` decays
+    over ``xi = sqrt(lam*deg / w)`` graph steps, and a step is one face spacing.
+    Setting ``xi * spacing = L`` gives
+
+        lam_rel = (L / spacing)^2 / median_degree
+
+    with ``lam_rel`` relative to the median evidence (what the sweep reports and
+    what ``solve_albedo`` multiplies by ``cap``). ``L`` is then a modelling
+    statement in metres — "albedo detail below this is not trusted" — not a
+    minimum read off a curve that may have none.
+
+    Returns ``(lam_rel, stats)``; ``stats`` carries the spacing and degree the
+    number came from so a report can be checked against the mesh.
+    """
+    tri = np.asarray(verts, dtype=np.float64)[np.asarray(faces)]
+    centroids = tri.mean(axis=1)
+    n = len(centroids)
+    i, j = edges
+    if n < 2 or len(i) == 0:
+        return 0.0, {"spacing_m": None, "median_degree": None, "faces": int(n),
+                     "note": "no adjacency: no graph to smooth over"}
+    spacing = float(np.median(np.linalg.norm(centroids[i] - centroids[j], axis=1)))
+    deg = np.bincount(np.r_[i, j], minlength=n).astype(np.float64)
+    med_deg = float(np.median(deg[deg > 0]))
+    lam_rel = (float(length_m) / max(spacing, 1e-12)) ** 2 / max(med_deg, 1.0)
+    return lam_rel, {
+        "spacing_m": round(spacing, 5),
+        "median_degree": round(med_deg, 3),
+        "smoothing_length_m": float(length_m),
+        "reach_faces": round(float(length_m) / max(spacing, 1e-12), 2),
+        "faces": int(n),
+        "seen_fraction": float((np.asarray(seen) > 0).mean()),
+    }
+
+
 def fill_unobserved(
     albedo: np.ndarray, ata: np.ndarray, faces: np.ndarray, edges
 ) -> tuple[np.ndarray, dict]:

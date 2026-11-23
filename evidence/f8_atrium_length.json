@@ -1,0 +1,270 @@
+{
+  "gt": "data/f8_atrium",
+  "stats": {
+    "faces": 10844,
+    "seen_faces": 6832,
+    "pixels": 7341831,
+    "edge_pairs": 16258,
+    "face_pairs_expected_max": 32532
+  },
+  "prior": "laplacian",
+  "solver": "direct",
+  "adjacency": "welded",
+  "lambda_rule": "smoothing_length",
+  "smoothing_length": {
+    "spacing_m": 0.07958,
+    "median_degree": 3.0,
+    "smoothing_length_m": 2.0,
+    "reach_faces": 25.13,
+    "faces": 10844,
+    "seen_fraction": 0.6300258207303578
+  },
+  "chosen_lambda": 841.5329454520296,
+  "chosen_lambda_rel": 210.549357,
+  "at_grid_edge": true,
+  "lambda_unidentifiable": false,
+  "sweep": [
+    {
+      "lambda_rel": 210.549357,
+      "lambda": 841.5329454520296,
+      "all_seen": {
+        "faces": 6832,
+        "median_rel_err": 0.024745644861133315,
+        "p90_rel_err": 0.0963642725066853,
+        "max_rel_err": 0.6039316907172534
+      },
+      "weak_190": {
+        "faces": 190,
+        "median_rel_err": 0.017558708465789843,
+        "p90_rel_err": 0.03400630137723368,
+        "max_rel_err": 0.050224637388559354
+      },
+      "heldout_faces": {
+        "faces": 235,
+        "median_rel_err": 0.02846817487627743,
+        "p90_rel_err": 0.11445135555974577,
+        "max_rel_err": 0.4613514407860571
+      },
+      "relight": {
+        "per_view": [
+          {
+            "view": "v000",
+            "psnr_db": 25.59
+          },
+          {
+            "view": "v001",
+            "psnr_db": 25.02
+          },
+          {
+            "view": "v002",
+            "psnr_db": 28.99
+          }
+        ],
+        "median_db": 25.59,
+        "min_db": 25.02
+      },
+      "fill": {
+        "unobserved_faces": 0,
+        "median": [
+          0.5477,
+          0.2632,
+          0.0552
+        ]
+      }
+    }
+  ],
+  "all_seen": {
+    "faces": 6832,
+    "median_rel_err": 0.024745644861133315,
+    "p90_rel_err": 0.0963642725066853,
+    "max_rel_err": 0.6039316907172534
+  },
+  "weak_190": {
+    "faces": 190,
+    "median_rel_err": 0.017558708465789843,
+    "p90_rel_err": 0.03400630137723368,
+    "max_rel_err": 0.050224637388559354
+  },
+  "fill": {
+    "unobserved_faces": 0,
+    "median": [
+      0.5477,
+      0.2632,
+      0.0552
+    ]
+  },
+  "relight": {
+    "per_view": [
+      {
+        "view": "v000",
+        "psnr_db": 25.59
+      },
+      {
+        "view": "v001",
+        "psnr_db": 25.02
+      },
+      {
+        "view": "v002",
+        "psnr_db": 28.99
+      },
+      {
+        "view": "v003",
+        "psnr_db": 35.93
+      },
+      {
+        "view": "v004",
+        "psnr_db": 28.37
+      },
+      {
+        "view": "v005",
+        "psnr_db": 23.61
+      }
+    ],
+    "median_db": 26.98,
+    "min_db": 23.61
+  },
+  "relight_median_db": 26.98,
+  "relight_views": [
+    {
+      "view": "v000",
+      "psnr_db": 25.59
+    },
+    {
+      "view": "v001",
+      "psnr_db": 25.02
+    },
+    {
+      "view": "v002",
+      "psnr_db": 28.99
+    },
+    {
+      "view": "v003",
+      "psnr_db": 35.93
+    },
+    {
+      "view": "v004",
+      "psnr_db": 28.37
+    },
+    {
+      "view": "v005",
+      "psnr_db": 23.61
+    }
+  ],
+  "albedo_median_rel_err": 0.024745644861133315,
+  "albedo_p90_rel_err": 0.0963642725066853,
+  "material_clusters": 8,
+  "materials": [
+    {
+      "gt": [
+        0.03,
+        0.107,
+        0.434
+      ],
+      "solved": [
+        0.035,
+        0.109,
+        0.43
+      ],
+      "median_rel_err": 0.017479745998657058,
+      "faces": 1448
+    },
+    {
+      "gt": [
+        0.068,
+        0.262,
+        0.089
+      ],
+      "solved": [
+        0.074,
+        0.265,
+        0.091
+      ],
+      "median_rel_err": 0.02863660850407537,
+      "faces": 1418
+    },
+    {
+      "gt": [
+        0.188,
+        0.117,
+        0.068
+      ],
+      "solved": [
+        0.096,
+        0.058,
+        0.033
+      ],
+      "median_rel_err": 0.4972205775161422,
+      "faces": 2
+    },
+    {
+      "gt": [
+        0.392,
+        0.188,
+        0.051
+      ],
+      "solved": [
+        0.321,
+        0.154,
+        0.042
+      ],
+      "median_rel_err": 0.17992247458979077,
+      "faces": 10
+    },
+    {
+      "gt": [
+        0.552,
+        0.048,
+        0.034
+      ],
+      "solved": [
+        0.576,
+        0.056,
+        0.04
+      ],
+      "median_rel_err": 0.05687714678830813,
+      "faces": 1692
+    },
+    {
+      "gt": [
+        0.565,
+        0.565,
+        0.552
+      ],
+      "solved": [
+        0.565,
+        0.564,
+        0.55
+      ],
+      "median_rel_err": 0.06101461553978432,
+      "faces": 288
+    },
+    {
+      "gt": [
+        0.604,
+        0.371,
+        0.048
+      ],
+      "solved": [
+        0.592,
+        0.366,
+        0.048
+      ],
+      "median_rel_err": 0.0217039898234583,
+      "faces": 1680
+    },
+    {
+      "gt": [
+        0.807,
+        0.776,
+        0.716
+      ],
+      "solved": [
+        0.714,
+        0.688,
+        0.633
+      ],
+      "median_rel_err": 0.12536985565963424,
+      "faces": 294
+    }
+  ]
+}

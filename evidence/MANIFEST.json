@@ -1,6 +1,6 @@
 {
-  "commit": "0ed732e",
-  "collected_utc": "2026-11-23T15:20:35+00:00",
+  "commit": "382a43b",
+  "collected_utc": "2026-11-23T18:49:34+00:00",
   "files": [
     {
       "file": "verdict.json",
@@ -92,6 +92,27 @@
       "bytes": 17710,
       "sha256": "5374d4be39fe458e4ae759f5566c88f213ee6b8c257c13d31510a624459eb760",
       "source_mtime": "2026-11-23T15:06:55+00:00"
+    },
+    {
+      "file": "f8_atrium_sweep.json",
+      "source": "out/f8_atrium_sweep.json",
+      "bytes": 18265,
+      "sha256": "7f79f1a1698ef7c799b4a130d27a81487f375565f0e02698b3ee1b5c41371873",
+      "source_mtime": "2026-11-23T18:45:14+00:00"
+    },
+    {
+      "file": "f8_atrium_length.json",
+      "source": "out/f8_atrium_length.json",
+      "bytes": 4940,
+      "sha256": "6e91440bae904f6dbbad01e387d72c34ff48200f47dfe26fd60fe22b3efca1a1",
+      "source_mtime": "2026-11-23T18:47:50+00:00"
+    },
+    {
+      "file": "f8_selectors.json",
+      "source": "out/f8_selectors.json",
+      "bytes": 5076,
+      "sha256": "2e55c1d627da2aa3ca8ce01712c43d073f193fd607eadc9e933ddae236633d98",
+      "source_mtime": "2026-11-23T18:49:28+00:00"
     }
   ]
 }

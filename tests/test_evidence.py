@@ -39,6 +39,9 @@ def test_manifest_matches_the_files_on_disk():
         "f6_gpu_pcss.json",
         "f7_hall_solve.json",
         "f7_gallery_solve.json",
+        "f8_atrium_sweep.json",
+        "f8_atrium_length.json",
+        "f8_selectors.json",
     }
     for rec in manifest["files"]:
         digest = hashlib.sha256((EV / rec["file"]).read_bytes()).hexdigest()
@@ -250,3 +253,39 @@ def test_f7_third_class_shows_the_selection_rule_is_not_about_coverage():
         "gallery": gallery["stats"]["seen_faces"] / gallery["stats"]["faces"],
     }
     assert cov["hall"] < cov["gallery"] < cov["room"]
+
+
+def test_f8_atrium_backs_the_smoothing_length_claim():
+    """F8: the rule must compute, must have been predicted first, and must cost
+    what the README says on a class it never saw."""
+    sweep = load("f8_atrium_sweep.json")
+    rule = load("f8_atrium_length.json")
+    sel = load("f8_selectors.json")
+
+    assert sweep["stats"]["faces"] == 10844
+    assert 0.60 < sweep["stats"]["seen_faces"] / sweep["stats"]["faces"] < 0.66
+
+    # the albedo oracle: p90 minimum on the full sweep
+    best = min(sweep["sweep"], key=lambda r: r["all_seen"]["p90_rel_err"])
+    assert best["lambda_rel"] == pytest.approx(1e4)
+    assert best["all_seen"]["p90_rel_err"] == pytest.approx(0.0743, abs=1e-3)
+
+    # the rule's lambda is exactly the reported formula applied to this mesh
+    st = rule["smoothing_length"]
+    assert rule["lambda_rule"] == "smoothing_length"
+    expected = (st["smoothing_length_m"] / st["spacing_m"]) ** 2 / st["median_degree"]
+    assert rule["chosen_lambda_rel"] == pytest.approx(expected, rel=1e-3)
+    assert rule["chosen_lambda_rel"] == pytest.approx(210.5, abs=1.0)
+
+    # and it costs more than the oracle, by the amount the README states
+    regret = rule["albedo_p90_rel_err"] - best["all_seen"]["p90_rel_err"]
+    assert regret == pytest.approx(0.0221, abs=1e-3)
+    assert rule["albedo_p90_rel_err"] > best["all_seen"]["p90_rel_err"]
+
+    # the selectors report must carry the rejection evidence it is cited for
+    flat = sel["criterion_1_heldout_view_residual"]["relight_flatness"]
+    assert all(flat[c]["spread_db"] < 1.0 for c in flat), \
+        "view residual can only be rejected if relight is flat in lambda"
+    half = sel["criterion_2_half_split_stability"]["classes"]
+    assert sum(c["split_argmin_lambda_rel"] == c["albedo_oracle_lambda_rel"] for c in half) < len(half), \
+        "the README claims half-split stability fails on at least one class"

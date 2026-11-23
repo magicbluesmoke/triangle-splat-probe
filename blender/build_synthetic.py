@@ -64,6 +64,20 @@ GALLERY = {
 }
 CLASSES = {"room": ROOM, "hall": HALL, "gallery": GALLERY}
 
+# Fourth class, built for the F8 lambda rule and not used to derive it. The rule
+# is dimensioned (a smoothing length in metres), so the class has to move the
+# quantity that converts metres into graph steps: median triangle edge length.
+# Same open-set convention, but a 14 m set carrying deliberately coarse
+# primitives (0.9 m columns and spheres at 48 segments, a large torus), which
+# puts the median edge roughly 2-3x the room's. If the rule is real it predicts
+# a *smaller* relative lambda here than on the room, before the sweep runs.
+ATRIUM = {
+    "w": 14.0, "d": 14.0, "h": 4.5, "ring_frac": 0.78, "check_clearance": True,
+    "obstacles": [(-2.4, -2.4, 0.90), (2.4, -2.4, 0.90), (-2.4, 2.4, 0.90),
+                  (2.4, 2.4, 0.90), (0.0, -3.2, 0.90), (0.0, 3.2, 0.90)],
+}
+CLASSES["atrium"] = ATRIUM
+
 # Dielectric specular level of the Principled BSDF. The probe's shading model is
 # pure Lambertian, so a specular lobe in the GT shows up as a Fresnel rim the
 # analytic model cannot reproduce (6x error at grazing incidence). Zero it for
@@ -199,6 +213,38 @@ def build_gallery():
         add_primitive("cube", (-3.0, -1.9, 0.2), (0.6, 1.4, 0.2), mats["ochre"]),
         add_primitive("cube", (3.0, -1.9, 0.2), (0.6, 1.4, 0.2), mats["ochre"]),
         add_primitive("cone", (0.0, -2.0, 0.4), (0.45, 0.45, 0.4), mats["red"]),
+    ]
+    return mat_mats(mats), objects
+
+
+def build_atrium():
+    """F8 class: a 14 m set of deliberately coarse primitives.
+
+    Not a picture — a measurement. The lambda rule is a smoothing length in
+    metres, so this class moves the metres-per-graph-step conversion: 0.9 m
+    columns and spheres at 48 segments put the median triangle edge 2-3x the
+    room's, and a wall-to-wall plinth band gives the prior a real boundary to
+    blur across. Coverage here is not tuned to match F7's range; the point is a
+    different scale, not a fourth point on the same curve.
+    """
+    mats = {name: make_material(name, rgb, rough) for name, rgb, rough in MATERIALS}
+    w, d, h = ATRIUM["w"], ATRIUM["d"], ATRIUM["h"]
+    span = max(w, d) * 1.35
+    add_plane("floor", span, (0, 0, 0), (0, 0, 0), mats["floor"])
+    add_plane("wall_back", span, (0, d / 2, h / 2), (math.pi / 2, 0, 0), mats["wall"])
+    add_plane("wall_left", span, (-w / 2, 0, h / 2), (math.pi / 2, 0, math.pi / 2), mats["wall"])
+    add_plane("wall_right", span, (w / 2, 0, h / 2), (math.pi / 2, 0, -math.pi / 2), mats["wall"])
+
+    objects = []
+    for i, (x, y, rad) in enumerate(ATRIUM["obstacles"]):
+        objects.append(add_primitive("cylinder", (x, y, h / 2), (rad, rad, h / 2),
+                                     mats["stone" if i % 2 else "wall"]))
+    objects += [
+        add_primitive("sphere", (-1.8, 0.4, 0.90), (0.90, 0.90, 0.90), mats["red"]),
+        add_primitive("sphere", (1.8, 0.4, 0.90), (0.90, 0.90, 0.90), mats["blue"]),
+        add_primitive("sphere", (0.0, 1.9, 0.90), (0.90, 0.90, 0.90), mats["green"]),
+        add_primitive("torus", (0.0, -1.6, 0.70), (1.40, 1.40, 1.40), mats["gold"]),
+        add_primitive("cube", (0.0, 0.0, 0.25), (4.0, 1.2, 0.25), mats["ochre"]),
     ]
     return mat_mats(mats), objects
 
@@ -508,7 +554,8 @@ def main() -> int:
         scene_stats = {"soup": str(args.soup), "faces": len(soup_obj.data.polygons)}
         (out / "scene.npz").write_bytes(Path(args.soup).read_bytes())
     else:
-        {"room": build_room, "hall": build_hall, "gallery": build_gallery}[args.cls]()
+        {"room": build_room, "hall": build_hall, "gallery": build_gallery,
+         "atrium": build_atrium}[args.cls]()
 
     world = bpy.data.worlds.new("W")
     world.use_nodes = True

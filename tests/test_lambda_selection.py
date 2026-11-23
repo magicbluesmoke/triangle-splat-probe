@@ -80,3 +80,58 @@ def test_no_prior_returns_baseline(name):
     sweep = [BASE, row(1e3, 30.4, 0.019, 0.082)]
     chosen, _ = choose_lambda(sweep, prior_name=name)
     assert chosen["lambda"] == 0.0
+
+
+# --- F8: lambda from a smoothing length in metres ---------------------------
+
+import numpy as np  # noqa: E402
+
+import tsp.albedo_prior as prior  # noqa: E402
+
+
+def grid_mesh(spacing: float, n: int = 4):
+    """n x n triangulated plane with a known centroid spacing and degree."""
+    xs = np.arange(n, dtype=np.float64) * spacing
+    verts = np.array([[x, y, 0.0] for y in xs for x in xs])
+    faces = []
+    for r in range(n - 1):
+        for c in range(n - 1):
+            a = r * n + c
+            faces.append([a, a + 1, a + n])
+            faces.append([a + 1, a + n + 1, a + n])
+    faces = np.asarray(faces, dtype=np.int64)
+    return verts, faces, prior.face_adjacency_welded(verts, faces, decimals=9)
+
+
+def test_smoothing_length_prediction_matches_the_formula():
+    verts, faces, edges = grid_mesh(0.25)
+    lam, st = prior.smoothing_length_lambda(verts, faces, edges, None,
+                                            np.ones(len(faces)), 1.0)
+    expected = (1.0 / st["spacing_m"]) ** 2 / st["median_degree"]
+    assert lam == pytest.approx(expected, rel=1e-4)
+    # centroid-to-centroid across the split quad is shorter than the quad edge
+    assert 0.15 < st["spacing_m"] < 0.25
+
+
+def test_smoothing_length_is_quadratic_in_the_length():
+    verts, faces, edges = grid_mesh(0.25)
+    seen = np.ones(len(faces))
+    a, _ = prior.smoothing_length_lambda(verts, faces, edges, None, seen, 1.0)
+    b, _ = prior.smoothing_length_lambda(verts, faces, edges, None, seen, 2.0)
+    assert b == pytest.approx(4.0 * a, rel=1e-12)
+
+
+def test_smoothing_length_has_no_edges_to_regularise():
+    verts, faces, _ = grid_mesh(0.25)
+    lam, st = prior.smoothing_length_lambda(verts, faces, (np.array([]), np.array([])),
+                                            None, np.ones(len(faces)), 2.0)
+    assert lam == 0.0 and "no adjacency" in st["note"]
+
+
+def test_finer_mesh_gets_a_larger_relative_lambda():
+    # same stated length, smaller faces -> more graph steps -> larger lambda
+    v1, f1, e1 = grid_mesh(0.25)
+    v2, f2, e2 = grid_mesh(0.10)
+    coarse, _ = prior.smoothing_length_lambda(v1, f1, e1, None, np.ones(len(f1)), 2.0)
+    fine, _ = prior.smoothing_length_lambda(v2, f2, e2, None, np.ones(len(f2)), 2.0)
+    assert fine > coarse

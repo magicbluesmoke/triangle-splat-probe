@@ -52,7 +52,7 @@ Pass criteria:
 Fail signature: relight PSNR collapses while novel-view PSNR holds — that is baked lighting in the
 albedo, and it is the failure mode that would sink the whole idea.
 
-## Status (2026-11-22)
+## Status (2026-11-23)
 
 Scaffold is built and the pipeline is verified end to end on this host (Blender 4.5.16 LTS,
 Cycles CPU, no display server). What exists and runs:
@@ -77,7 +77,8 @@ Cycles CPU, no display server). What exists and runs:
 | F6 GPU channel match (`scripts/f6_validate.py`) | gate fails, named | N.L exact (corr 1.0000); penumbra MAE 0.102 puts v000/v022 at 25.6/25.8 dB, v006/v014 pass |
 | F7 Garden pre-check (`scripts/build_garden_f7.py`) | blocked, measured | model 16.1 dB rig A / 7.5 dB rig B vs the Garden's own render; sun reaches 1.6% of faces |
 | F7 second/third class (`--class hall|gallery`) | **solve transfers** | hall 2.50% / 30.93 dB, gallery 5.43% / 32.30 dB (room 3.18% / 32.36); lambda rule fails on all three coverages |
-| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (123 tests) |
+| F8 lambda parameterisation (`--smoothing-length`, `--class atrium`) | **replaced, bounded** | two data-only selectors fail; `L=2 m` predicts 210.5 exactly on a class it never saw, costs 30% p90 there |
+| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (137 tests) |
 | Smoke harness with regression guards | working | `./scripts/smoke.sh` -> SMOKE OK, includes raster validation |
 
 ### Where the numbers live
@@ -907,6 +908,66 @@ equations for those faces and almost no information. The clearance check exists
 because a ring of 0.92 d/2 did put cameras *inside* columns during this pass,
 which renders an all-dark frame that still looks like a lighting result.
 
+## F8 — the lambda rule, replaced, and then bounded (2026-11-23)
+
+F7's closing instruction was to choose the smoothing strength "from coverage and
+evidence instead of from a minimum that does not exist". Two data-only criteria
+were built and measured on the three tracked classes; neither reproduces the
+albedo-oracle argmin, and the reason is structural rather than a tuning miss.
+
+**Criterion 1 — per-face residual on held-out views.** Train on even-indexed rig
+A views, score the per-face relative radiance residual on the odd ones
+(`scripts/f8_lambda_rule.py`). On the gallery the criterion minimises at
+`lam_rel = 10` (p90 0.830) while the albedo-oracle minimum is `3e4` (0.074):
+three orders of magnitude apart. The reason is in every class's relight column —
+view-space error is flat in lambda (room 32.67 -> 32.61 dB from 1 to 1e6, hall
+29.25 -> 29.24, gallery 30.62 -> 31.15). Over-smoothing produces a *plausible*
+image; the view residual cannot see the error that the prior is actually
+causing.
+
+**Criterion 2 — half-split albedo stability.** Solve two disjoint view halves
+independently and select the lambda on which they agree (`out/halfsplit_probe.py`).
+Argmins: room `1e6`, hall `1e5`, gallery `1e4`, against albedo oracles `1e3`,
+`1e3`, `1e4` — one hit in three, and the two misses run to the grid edge. This
+is the same failure from the other side: two independent estimates agree best
+when the prior has erased the difference between them, so *maximum
+self-consistency is reached by maximum smoothing*. Nothing observational
+distinguishes "the prior is reconstructing the surface" from "the prior is
+replacing the data".
+
+**The replacement is a parameterisation, not a selector.** `lambda` carries
+information units, so a swept value means nothing across scenes and a change of
+face size silently changes the amount of smoothing. The prior's reach is
+geometric — the solution decays over `sqrt(lam*deg/w)` graph steps — so
+
+    lam_rel = (L / spacing)^2 / median_degree
+
+turns lambda into a stated smoothing length `L` in metres (median centroid
+spacing and median graph degree come off the mesh; `tsp.albedo_prior
+.smoothing_length_lambda`, 4 tests). On the three F7 classes, `L = 2.0 m`
+predicts 1343 / 986 / 1579 against oracles 1e3 / 1e3 / 1e4, costing +5% / 0% /
++4% p90 albedo error: a usable starting point, and the same physical statement
+on all three.
+
+**The fourth class bounds it.** A new class was built for exactly this
+(`--class atrium`: 14 m set, coarse 0.9 m primitives, 10,844 faces, median
+spacing 0.0796 m — 2.5x the room's, coverage 63.0%) and the rule's prediction of
+`lam_rel = 210.5` was written to `out/f8_prediction.json` before the sweep ran.
+The prediction computes correctly, but the atrium's own albedo p90 minimum is at
+`1e4` (0.0743): the rule's 210.5 gives 0.0964, **30% worse**, with a better
+median (0.0247 vs 0.0188) and a better relight (26.98 vs 25.52 dB). The length
+the atrium wants is 13.8 m, seven times the geometric one — and the atrium is
+the class whose shading model fits worst (relight 25.4-26.0 dB against 29-32
+elsewhere). Heavier smoothing is absorbing model error, so the optimum length is
+not a function of geometry alone. `L = 2 m` is a defensible default and a
+readable unit; it is not a universal optimum.
+
+Shipped: `--smoothing-length METRES` (off by default) so a chosen lambda is
+interpretable and comparable across mesh densities, the sweep unchanged as the
+measurement, and no claim that any automatic rule transfers. The F7 instruction
+is answered in the negative: there is no data-only criterion, so the honest
+artefact is a stated tolerance plus a report that shows what it cost.
+
 ## Known gaps
 
 - **The F1 lambda table (the one with a 24.40 dB relight column) is not
@@ -1024,16 +1085,20 @@ which renders an all-dark frame that still looks like a lighting result.
    at 640x480) and accept a shadow-map approximation only for moving ones. Do not spend another
    pass tuning PCF.
 
-7. **The solve transfers to two more classes; the lambda rule does not, and
-   coverage does not explain it.** Hall 2.50% / 30.93 dB, gallery 5.43% / 32.30
-   dB, against the room's 3.18% / 32.36 - all inside the F1 gate. But the
-   held-out selection minimum sits at 1e3 on the room (77% coverage), at *zero
-   prior* on the gallery (63%), and at the grid edge on the hall (46%), so
-   three coverages gave three argmins and a fourth class would not settle it.
-   Replace the criterion: pick the smoothing strength from coverage and
-   evidence instead of from a minimum that may not exist. The Garden stays out
-   of this: its pre-check (16.1 / 7.5 dB, sun on 1.6% of faces) shows the
-   visibility model fails before albedo is involved.
+7. ~~**The solve transfers to two more classes; the lambda rule does not**~~ —
+   **closed 2026-11-23 (F8), with a negative answer.** The rule was replaced as
+   instructed and the replacement was tested on a class it never saw. Two
+   data-only criteria were built and both fail: held-out view residual minimises
+   three orders of magnitude from the albedo oracle (gallery 10 vs 3e4), and
+   half-split albedo stability runs to the grid edge (1e6/1e5/1e4 vs
+   1e3/1e3/1e4) because maximum self-consistency is reached by maximum
+   smoothing. What ships instead is a parameterisation — `--smoothing-length
+   METRES`, `lam_rel = (L/spacing)^2/deg` — so lambda is a stated tolerance
+   rather than a swept constant. `L = 2 m` costs +5/0/+4% p90 on the three F7
+   classes; on the new `atrium` class (prediction 210.5 written before the
+   sweep) it costs 30%, because the optimum length also absorbs shading-model
+   error. Do not re-derive a selector from held-out data; a defensible lambda
+   needs either albedo GT or a stated tolerance.
 
 ## Layout
 
