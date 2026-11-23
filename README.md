@@ -75,7 +75,8 @@ Cycles CPU, no display server). What exists and runs:
 | F5 frame cost (`scripts/f5_frametime.py`) | measured | 973k faces: 4.9 s/frame sun at 640x480, 35.7 s two-point at 1080p |
 | F6 GPU frame cost (`scripts/f6_gpu_probe.py`) | measured | Room 973k: 11.1 ms sun-only, 50.2 ms 3x3 PCF, 142.8 ms PCSS at 640x480 |
 | F6 GPU channel match (`scripts/f6_validate.py`) | gate fails, named | N.L exact (corr 1.0000); penumbra MAE 0.102 puts v000/v022 at 25.6/25.8 dB, v006/v014 pass |
-| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (114 tests) |
+| F7 second scene (`scripts/build_garden_f7.py`) | blocked at pre-check, measured | Garden GT is unreachable for the model: 16.1 dB rig A / 7.5 dB rig B, sun reaches 1.6% of faces |
+| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (123 tests) |
 | Smoke harness with regression guards | working | `./scripts/smoke.sh` -> SMOKE OK, includes raster validation |
 
 ### Where the numbers live
@@ -776,6 +777,63 @@ compute-shader ray marcher over an acceleration structure — not a better
 filter. For static lights the earlier baked-irradiance path (F5) sidesteps
 visibility entirely and keeps the 11 ms frame.
 
+### F7 — second scene, and the pre-check that stopped it
+
+Every accuracy number in F1-F6 comes from one synthetic room. The design doc's
+next experiment was to repeat the relight protocol on a different geometry
+class, and the Garden export (`data/derived/garden_mild.npz`, 1,629,305 faces
+over 620,244 components, 93.3% boundary edges) is the hardest case available:
+a fragmented capture with almost no shared-edge connectivity for the graph
+prior to use.
+
+`scripts/build_garden_f7.py` builds the dataset in the Room's shapes: six
+cameras on a z-up ring at 7.0 from a robust 2-98 percentile centre, two rigs
+(A sun + area, B sun + point), GT rendered from the soup by
+`blender/render_rigs.py`. Cameras are validated through `tsp.raster.project`
+(the target must land mid-frame) so a rig that is wrong in a way that still
+renders cannot silently produce a plausible dataset.
+
+Before fitting anything, the model was asked to reproduce the renderer on the
+same mesh under the capture protocol (`two_sided`, `shadow_fit=robust`,
+16 samples), with the capture's own colours as albedo — the ceiling that
+geometry and those rigs allow:
+
+| dataset | view | rig | model vs Cycles |
+|---|---|---|---|
+| Room (control, same code) | v000 | A | 23.77 dB |
+| Room (control, same code) | v004 | A | 37.01 dB |
+| Garden | v000 | A | 16.09 dB, luminance ratio undefined |
+| Garden | v000 | B | 26.82 dB |
+| Garden | v002 | A | 19.83 dB |
+| Garden | v002 | B | 7.51 dB, luminance ratio 0.00 |
+
+The Room control lands on F2's own capture ceiling (24.6 dB when shading the
+capture's true colours), so the code path is intact and the Garden is the
+outlier. Two measured causes, both about visibility rather than albedo:
+
+1. **The sun does not reach this scene.** `ray_sun_visibility` finds 1.6% of
+   faces lit even with the ray-origin epsilon widened to 0.1 world units. A
+   dense canopy blocks a 9 W/m^2 sun, so the sun term is not the signal.
+2. **The lights that do reach it cannot be shadow-mapped at this scale.** The
+   same 900 W area light, same mesh, same view: placed inside the foliage
+   (3.3, 1.9, 3.1) the analytic median irradiance is 0.0002 and 40% of pixels
+   are lit; moved above the canopy (1.7, 0.7, 9.1) it is 0.2265 and 86%.
+   Cycles evaluates that emitter through the gaps in the leaves; a cube/ortho
+   shadow map renders it almost completely occluded. The Garden's GT signal is
+   made of exactly the light the model cannot represent.
+
+That is the F6 finding again, one scale down and one light class worse.
+
+**Decision.** The Garden cannot answer the F7 question under this renderer, and
+that is not a property of the albedo solve: the model fails the pre-check
+before any fitting happens. A second geometry class has to be one where the
+model's assumptions hold - an enclosure with an opening, or a second synthetic
+class from `blender/build_synthetic.py` - and the Garden stays in the record as
+the documented limit of the shadow-mapped visibility model, not as evidence
+about the per-face representation. Do not run `solve_albedo.py` on this
+dataset: it would fit the model's own visibility error and report it as albedo
+error.
+
 ## Known gaps
 
 - **The old canonical GT was in a different shading class (fixed 2026-11-22).** `gt24_lambert`
@@ -885,6 +943,17 @@ visibility entirely and keeps the 11 ms frame.
    at 640x480) and accept a shadow-map approximation only for moving ones. Do not spend another
    pass tuning PCF.
 
+7. **F7's Garden pre-check failed; the transfer question needs a different
+   second scene.** The model scores 16.1/7.5 dB against the Garden's own Cycles
+   render before any solving, with the Room control landing on F2's 24.6 dB
+   ceiling in the same code - so the Garden's visibility is outside what a
+   shadow-mapped model can represent (the sun reaches 1.6% of faces, and a
+   buried area light reads as fully occluded). Do not fit albedo there. Next
+   candidate: a second *synthetic* class from `blender/build_synthetic.py`
+   (different topology, same authored albedo and clean winding), which answers
+   "does the solve transfer" without mixing in a visibility failure; keep the
+   Garden as the documented limit of the capture path.
+
 ## Layout
 
 ```
@@ -911,6 +980,7 @@ scripts/ambient_const.py     scalar/occlusion/dark-fill ambient family fit, view
 scripts/indirect_gate.py     one-bounce cache gate with a fitted effective coefficient
 scripts/f6_gpu_probe.py     GPU frame: geometry / sun / shadow-map timing on a soup
 scripts/f6_validate.py      one-process CPU-vs-GPU channel gate: luminance, N.L, visibility
+scripts/build_garden_f7.py  F7: Garden cameras/rigs + GT, and its pre-check
 blender/render_calib.py      one light at a time, for unit calibration
 scripts/collect_evidence.py  copies the cited reports into evidence/ + sha256 manifest
 scripts/smoke.sh        end-to-end check
@@ -952,6 +1022,7 @@ $BLENDER_BIN --background --python blender/check_direct_gt.py -- \
 DRI_PRIME=1 .venv/bin/python scripts/f6_validate.py              # GPU vs CPU channels, exit 1 on a named failure
 DRI_PRIME=1 .venv/bin/python scripts/f6_gpu_probe.py \
   --scene data/external/room.npz --cams data/external/room_f2/cameras.json  # GPU frame cost
+.venv/bin/python scripts/build_garden_f7.py --render                       # F7 dataset + Cycles GT
 ```
 
 ## Handoff format
