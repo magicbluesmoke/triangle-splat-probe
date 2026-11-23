@@ -40,6 +40,8 @@ HOLDOUT_FRAC = 0.1
 # valid for the shadow/lighting code that produced them, and a stale cache would
 # silently mix models.
 SHADE_CACHE_VERSION = "pcf-v1"
+# above this the albedo is per-face, not per-material: no material table
+MAX_MATERIAL_CLUSTERS = 64
 SWEEP = [0.0, 1e-4, 1e-3, 1e-2, 1e-1, 1.0, 1e1, 1e2, 1e3, 1e4, 3e4, 1e5, 1e6]
 
 
@@ -68,8 +70,11 @@ def accumulate(gt: Path, rig: str, views: list[str], samples: int, mode: str,
     rigs = {r["name"]: r for r in json.loads((gt / "rigs.json").read_text())}
     res = (640, 480)
 
+    # shadow_fit is part of the key: reframing the shadow map changes every
+    # pooled irradiance, and a cache that ignored it would silently mix models.
     key = cache and cache.with_name(
-        f"{cache.stem}_{SHADE_CACHE_VERSION}_{gt.name}_{rig}_s{samples}_{mode}.npz"
+        f"{cache.stem}_{SHADE_CACHE_VERSION}_{gt.name}_{rig}_s{samples}_{mode}"
+        f"_{shadow_fit}.npz"
     )
     if key and key.exists():
         z = np.load(key)
@@ -155,6 +160,18 @@ def holdout_error(ctx: dict, gt_albedo: np.ndarray, edges, lam: float,
     return face_errors(np.clip(albedo, 0.0, 1.0), gt_albedo, held_mask)
 
 
+def build_edges(verts, faces, kind: str = "welded"):
+    """Face graph for the smoothing prior.
+
+    "welded" is the F1 path (soup sharing vertex ids). "knn" is the capture path:
+    the published export shares no vertices at all, so only a spatial graph can
+    regularise unobserved faces.
+    """
+    if kind == "knn":
+        return prior.face_adjacency_knn(verts, faces)
+    return prior.face_adjacency_welded(verts, faces)
+
+
 def solve_prior(ata, atb, edges, lam: float, solver: str = "direct"):
     """Solve the regularised normal equations; return (albedo, solver info).
 
@@ -221,6 +238,8 @@ def main() -> int:
     ap.add_argument("--rig", default="A")
     ap.add_argument("--samples", type=int, default=16)
     ap.add_argument("--mode", default="one_sided")
+    ap.add_argument("--adjacency", choices=("welded", "knn"), default="welded",
+                    help="knn for captures: their soup shares no vertices")
     ap.add_argument("--shadow-fit", choices=("full", "robust"), default="full",
                     help="robust for captures whose floaters inflate the AABB")
     ap.add_argument("--relight-rig", default="B")
@@ -241,7 +260,7 @@ def main() -> int:
     faces = ctx["faces"]
     n_faces = faces.shape[0]
     gt_albedo = sh.gt_albedo_from_soup(ctx["soup"].colors[:, :3])
-    edges = prior.face_adjacency(faces)
+    edges = build_edges(ctx["verts"], faces, args.adjacency)
     known = ctx["seen"] > 0
     info = np.where(known, ctx["ata"].mean(axis=1), np.inf)
     # report-only failure band: the least-informed faces that were seen at all,
@@ -299,6 +318,7 @@ def main() -> int:
         "stats": stats,
         "prior": args.prior,
         "solver": args.solver,
+        "adjacency": args.adjacency,
         "chosen_lambda": best["lambda"],
         "chosen_lambda_rel": best["lambda_rel"],
         "at_grid_edge": bool(best["lambda"] == max(r["lambda"] for r in sweep) and best["lambda"] > 0),
@@ -314,9 +334,15 @@ def main() -> int:
     report["albedo_median_rel_err"] = report["all_seen"]["median_rel_err"]
     report["albedo_p90_rel_err"] = report["all_seen"]["p90_rel_err"]
 
+    # Per-material reporting assumes a synthetic set with a handful of authored
+    # albedos. A capture has one albedo per face (Room: 276k distinct colours),
+    # where this loop is 276k masked passes and a report nobody can read, so it
+    # is skipped rather than special-cased.
     _, mat_ids = np.unique(np.round(gt_albedo, 6), axis=0, return_inverse=True)
+    n_mats = int(mat_ids.max()) + 1
+    report["material_clusters"] = n_mats
     mats = []
-    for m in range(int(mat_ids.max()) + 1):
+    for m in range(n_mats if n_mats <= MAX_MATERIAL_CLUSTERS else 0):
         sel = (mat_ids == m) & known
         if not sel.any():
             continue

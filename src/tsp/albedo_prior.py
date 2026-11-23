@@ -54,6 +54,62 @@ def face_adjacency(faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return pairs // n, pairs % n
 
 
+def face_adjacency_welded(
+    verts: np.ndarray, faces: np.ndarray, decimals: int = 5
+) -> tuple[np.ndarray, np.ndarray]:
+    """Face adjacency for a soup whose faces do not share vertex indices.
+
+    :func:`face_adjacency` matches on vertex ids, which is correct for the F1
+    synthetic soup (2,811 vertices for 5,582 faces) and silently wrong for a
+    capture: the Room export is 2,919,144 vertices for 973,048 faces, i.e. three
+    per face, so no id is ever shared and the edge list comes back empty. An
+    empty edge list turns the smoothing prior into a plain ridge, which measured
+    as a 0.81 median albedo error and a 0.02 fill value.
+
+    Positions are rounded to `decimals` and welded first, exactly as
+    ``raster.corner_normals`` does, so the graph is over real neighbours.
+    """
+    key = np.round(np.asarray(verts, dtype=np.float64), decimals)
+    _, inv = np.unique(key, axis=0, return_inverse=True)
+    return face_adjacency(inv[np.asarray(faces)])
+
+
+def face_adjacency_knn(
+    verts: np.ndarray, faces: np.ndarray, k: int = 6
+) -> tuple[np.ndarray, np.ndarray]:
+    """Spatial k-nearest-neighbour graph over face centroids.
+
+    The published Triangle Splatting capture is not a connected mesh at all: the
+    Room export carries 2,919,144 vertices for 973,048 faces, every position
+    distinct, so no two faces share a vertex. Welding at 1e-5 still yields zero
+    edges, and even a 1 cm weld finds 4,636 edges where a connected mesh of this
+    size has ~1.46M. The topological prior therefore cannot regularise anything
+    on a capture; a spatial graph can, because albedo varies slowly across a
+    surface even when the triangles do not touch.
+
+    Neighbours are chosen by centroid distance, so the graph crosses the seams a
+    mesh would call edges — which is the point, and also the risk: it can smooth
+    across a real albedo boundary. That is what `lambda` selection on held-out
+    faces measures.
+    """
+    from scipy.spatial import cKDTree
+
+    tri = np.asarray(verts, dtype=np.float64)[np.asarray(faces)]
+    centroids = tri.mean(axis=1)
+    n = len(centroids)
+    if n <= 1:
+        return np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64)
+    k = int(min(k, n - 1))
+    tree = cKDTree(centroids)
+    _, idx = tree.query(centroids, k=k + 1)
+    i = np.repeat(np.arange(n, dtype=np.int64), k)
+    j = np.asarray(idx[:, 1:], dtype=np.int64).ravel()
+    lo, hi = np.minimum(i, j), np.maximum(i, j)
+    keep = lo != hi  # duplicate centroids can return the face itself
+    pairs = np.unique(lo[keep] * n + hi[keep])
+    return pairs // n, pairs % n
+
+
 def laplacian(n: int, i: np.ndarray, j: np.ndarray) -> csr_matrix:
     """Graph Laplacian D - A with unit edge weights, symmetric."""
     deg = np.bincount(np.r_[i, j], minlength=n).astype(np.float64)

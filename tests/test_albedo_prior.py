@@ -115,3 +115,41 @@ def test_amg_without_prior_is_the_closed_form():
     amg, info = ap.solve_amg(ata, atb, (i, j), 0.0, 1e-6)
     assert np.allclose(amg, gt, atol=1e-8)
     assert info["converged"] is True
+
+
+def test_welded_adjacency_matches_shared_vertex_adjacency():
+    # a welded quad: both helpers must find the same one edge
+    verts = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], dtype=float)
+    faces = np.array([[0, 1, 2], [2, 1, 3]])
+    a = ap.face_adjacency(faces)
+    b = ap.face_adjacency_welded(verts, faces)
+    assert np.array_equal(np.stack(a), np.stack(b))
+
+
+def test_welded_adjacency_recovers_edges_from_an_unwelded_soup():
+    """The Room export has three vertices per face, so id-based matching finds nothing."""
+    verts = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [1, 1, 0], [1, 0, 0], [0, 1, 0]],
+                     dtype=float)
+    faces = np.array([[0, 1, 2], [3, 4, 5]])  # same quad, duplicated positions
+    assert len(ap.face_adjacency(faces)[0]) == 0
+    i, _j = ap.face_adjacency_welded(verts, faces)
+    assert len(i) == 1
+
+
+def test_knn_adjacency_connects_an_unwelded_soup():
+    """A capture shares no vertices; the graph must still exist."""
+    rng = np.random.default_rng(0)
+    grid = np.array([[x, y, 0.0] for x in range(4) for y in range(4)], dtype=float)
+    cent = grid[rng.integers(0, 16, size=20)]
+    verts, faces = [], []
+    for c in cent:  # each face gets its own three vertices, like the Room export
+        base = len(verts)
+        verts.extend([c, c + np.array([0.1, 0, 0]), c + np.array([0, 0.1, 0])])
+        faces.append([base, base + 1, base + 2])
+    verts = np.asarray(verts, dtype=np.float64)
+    faces = np.asarray(faces, dtype=np.int64)
+    assert len(ap.face_adjacency(faces)[0]) == 0
+    i, j = ap.face_adjacency_knn(verts, faces, k=4)
+    assert len(i) > 0
+    assert i.min() >= 0 and i.max() < len(faces)
+    assert set(zip(i, j)) == set(zip(j, i)) or (i < j).all()
