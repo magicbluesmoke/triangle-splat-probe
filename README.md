@@ -536,7 +536,7 @@ With those three fixed, 16 rig A views observe 164,895 of 973,048 faces (16.9%),
 runs on the spatial graph with AMG — 0.7 s for the three-channel solve on 973k faces, residual
 1e-16, levels [2,2,2]:
 
-| lambda (x median ata) | median albedo err | held-out albedo err | relight, 3 views |
+| lambda (x median ata) | median albedo err | held-out albedo err | relight, 4 views |
 |---|---|---|---|
 | 0 (no prior) | 0.810 | 0.939 | 26.89 |
 | 1 | 0.631 | 0.498 | 26.21 |
@@ -544,7 +544,10 @@ runs on the spatial graph with AMG — 0.7 s for the three-channel solve on 973k
 | 100 | 0.622 | 0.514 | 26.30 |
 | 1000 | 0.651 | 0.559 | 26.30 |
 
-The prior earns its place on the held-out faces (0.939 -> 0.502) but does not move the relight,
+The prior earns its place on the held-out faces (0.939 -> 0.502) but does not move the relight:
+4-view medians 26.89, 26.21, 26.27, 26.30, 26.30 dB, all inside the model's own noise, while the
+3-view sweep run on the same lambdas swings harder (26.65 at 0, 23.88 at 1) purely from which views
+land in the median, so the table quotes the 4-view column,
 and the choice between 1 and 10 is flat (0.498 vs 0.502), which is why the report states the
 sweep rather than a clean optimum. p90 error is *large* at every lambda (652 at 1, 4,724 at 1000)
 and grows with smoothing: with a fifth of the surface observed, the graph pulls a face toward
