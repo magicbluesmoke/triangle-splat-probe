@@ -39,7 +39,7 @@ HOLDOUT_FRAC = 0.1
 # Bump whenever the shading model changes: the pooled normal equations are only
 # valid for the shadow/lighting code that produced them, and a stale cache would
 # silently mix models.
-SHADE_CACHE_VERSION = "pcf-v1"
+SHADE_CACHE_VERSION = "pcf-v2"
 # above this the albedo is per-face, not per-material: no material table
 MAX_MATERIAL_CLUSTERS = 64
 SWEEP = [0.0, 1e-4, 1e-3, 1e-2, 1e-1, 1.0, 1e1, 1e2, 1e3, 1e4, 3e4, 1e5, 1e6]
@@ -56,7 +56,8 @@ def psnr(a: np.ndarray, b: np.ndarray) -> float:
 
 
 def accumulate(gt: Path, rig: str, views: list[str], samples: int, mode: str,
-               cache: Path | None = None, shadow_fit: str = "full"):
+               cache: Path | None = None, shadow_fit: str = "full",
+               rigs_file: str = "rigs.json"):
     """Pool every pixel of every training view into per-face normal equations.
 
     The pool takes ~90 s for 24 views, so it is cached on (gt, rig, samples,
@@ -67,7 +68,7 @@ def accumulate(gt: Path, rig: str, views: list[str], samples: int, mode: str,
     faces = soup.faces.astype(np.int64)
     n_faces = faces.shape[0]
     cams = {c["view"]: c for c in json.loads((gt / "cameras.json").read_text())}
-    rigs = {r["name"]: r for r in json.loads((gt / "rigs.json").read_text())}
+    rigs = {r["name"]: r for r in json.loads((gt / rigs_file).read_text())}
     res = (640, 480)
 
     # shadow_fit is part of the key: reframing the shadow map changes every
@@ -79,10 +80,12 @@ def accumulate(gt: Path, rig: str, views: list[str], samples: int, mode: str,
     if key and key.exists():
         z = np.load(key)
         ata, atb, seen, pixels = z["ata"], z["atb"], z["seen"], int(z["pixels"])
+        atr2 = z["atr2"] if "atr2" in z.files else None
         print(f"cache hit {key.name}", flush=True)
     else:
         ata = np.zeros((n_faces, 3))
         atb = np.zeros((n_faces, 3))
+        atr2 = np.zeros((n_faces, 3))
         seen = np.zeros(n_faces, dtype=np.int64)
         pixels = 0
         for view in views:
@@ -98,15 +101,16 @@ def accumulate(gt: Path, rig: str, views: list[str], samples: int, mode: str,
             target = img[mask]
             np.add.at(ata, fid, s * s)
             np.add.at(atb, fid, s * target)
+            np.add.at(atr2, fid, target * target)
             np.add.at(seen, fid, 1)
             pixels += int(mask.sum())
         if key:
             key.parent.mkdir(parents=True, exist_ok=True)
-            np.savez(key, ata=ata, atb=atb, seen=seen, pixels=pixels)
+            np.savez(key, ata=ata, atb=atb, atr2=atr2, seen=seen, pixels=pixels)
 
     return {
         "verts": verts, "faces": faces, "cams": cams, "rigs": rigs,
-        "ata": ata, "atb": atb, "seen": seen, "pixels": pixels,
+        "ata": ata, "atb": atb, "atr2": atr2, "seen": seen, "pixels": pixels,
         "soup": soup, "res": res,
     }
 

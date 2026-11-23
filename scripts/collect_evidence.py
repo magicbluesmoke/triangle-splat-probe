@@ -31,6 +31,7 @@ ALLOWLIST = (
     "rayraster_validate.json",  # Embree backend vs the scanline pass, gate + Room
     "f2_capture.json",  # F2 capture-scale solve: sweep, held-out relight, ceiling row
     "f3_twolight.json",  # F3 two-condition albedo: known vs unknown exposure, with/without prior
+    "f4_outliers.json",  # F4 outlier rejection: two conditions cannot, three can
 )
 
 ROOT = Path(__file__).resolve().parents[1]

@@ -99,3 +99,60 @@ def test_independent_errors_average_but_a_systematic_one_does_not():
     assert abs(err_systematic - err_one) < 0.02
     # different realizations: the two errors partly cancel
     assert err_independent < 0.75 * err_one
+
+
+def _pool_from_observations(a_obs, m=40.0):
+    """Exact pool for m pixels per face with irradiance 1 and R = a/pi."""
+    ata = np.full_like(a_obs, m)
+    atb = ata * a_obs / np.pi
+    atr2 = m * (a_obs / np.pi) ** 2
+    return {"ata": ata, "atb": atb, "atr2": atr2}
+
+
+def _outlier_case(n_cond):
+    rng = np.random.default_rng(7)
+    n = 80
+    a_true = rng.uniform(0.2, 0.8, size=(n, 3))
+    bad = 11
+    hats = [a_true.copy() for _ in range(n_cond)]
+    hats[0][bad] *= 2.0  # this face reads twice as bright in condition 0 only
+    pools = [_pool_from_observations(h) for h in hats]
+    return a_true, bad, pools
+
+
+def test_two_conditions_cannot_outvote_an_outlier():
+    """With K=2 the two residuals are equal by construction, so neither loses.
+
+    This is the measured limit, not a missing feature: least squares equalises
+    residual norms, and with a single comparison there is no majority to appeal
+    to.
+    """
+    a_true, bad, pools = _outlier_case(2)
+    w = tl.cross_condition_weights(pools)
+    assert np.allclose(w[0], w[1], atol=1e-9)
+    res = tl.joint_solve(pools, _edges(80), lam=0.0, unknown_scale=False,
+                         solver="direct", robust=True)
+    plain = tl.joint_solve(pools, _edges(80), lam=0.0, unknown_scale=False, solver="direct")
+    # the outlier survives: the robust estimate keeps the same blended value
+    assert abs(res["albedo"][bad] - plain["albedo"][bad]).max() < 1e-6
+    assert np.abs(plain["albedo"][bad] - a_true[bad]).mean() > 0.10
+
+
+def test_three_conditions_reject_the_outlier():
+    a_true, bad, pools = _outlier_case(3)
+    plain = tl.joint_solve(pools, _edges(80), lam=0.0, unknown_scale=False, solver="direct")
+    robust = tl.joint_solve(pools, _edges(80), lam=0.0, unknown_scale=False,
+                            solver="direct", robust=True)
+    err_plain = np.abs(plain["albedo"][bad] - a_true[bad]).mean()
+    err_robust = np.abs(robust["albedo"][bad] - a_true[bad]).mean()
+    assert err_plain > 0.10
+    assert err_robust < 0.02
+    keep = np.setdiff1d(np.arange(80), [bad])
+    assert np.abs(robust["albedo"][keep] - a_true[keep]).max() < 0.02
+
+
+def test_weights_are_one_when_the_conditions_agree():
+    a = np.full((40, 3), 0.4)
+    pools = [_pool_from_observations(a) for _ in range(3)]
+    for w in tl.cross_condition_weights(pools):
+        assert np.allclose(w, 1.0, atol=1e-12)

@@ -71,7 +71,8 @@ Cycles CPU, no display server). What exists and runs:
 | F2 capture rigs + direct-only GT renderer | working, 5 tests | 16-view ring inside the Room capture; 32 GT views in 39 s |
 | F2 albedo solve at capture scale | working, 3 tests | Room: 16.9% of faces observed; held-out rig 26.91 dB median (min 23.81) |
 | F3 two-condition albedo (`tsp.two_light`) | working, 3 tests | gt24_flat: second condition cuts error 24% without the prior, 0% with it |
-| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (100 tests) |
+| F4 shading outliers (`tsp.two_light` robust) | working, 6 tests | 5% of faces corrupted in one rig: K=3 cuts their error 2.6x, K=2 cannot at all |
+| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (104 tests) |
 | Smoke harness with regression guards | working | `./scripts/smoke.sh` -> SMOKE OK, includes raster validation |
 
 ### Where the numbers live
@@ -611,6 +612,36 @@ second alignment or a second exposure. What a second capture does buy — separa
 shading *outliers* (specular reads, misestimated shadows), the case F2 could not test because the
 capture carries baked radiance — is not what this experiment measured, and the numbers above should
 not be read as evidence for it.
+
+### F4 — how many lighting conditions it takes to outvote an outlier
+
+F3 closed the information argument: with the prior in place a second condition adds nothing. The
+one argument left for a second capture is robustness — a highlight read as albedo, or a shadow the
+model calls lit, is a *per-condition* error, so a pool should be able to outvote it. It can, but
+the count matters.
+
+Corruption is injected in the pool, which is exact: an observation inflated by `(1+h)` gives
+`atb -> (1+h)atb` and `atr2 -> (1+h)^2 atr2`. 5% of the 4,308 seen faces (215) are inflated by
+1.5-2.5x in rig A only, `lambda_rel = 1000`:
+
+| conditions | plain, corrupted faces | robust, corrupted faces | plain, all | robust, all |
+|---|---|---|---|---|
+| A + B | 0.254 | **0.254** | 0.079 | 0.079 |
+| A + B + C | 0.260 | **0.100** | 0.070 | 0.050 |
+
+The first row is not a tuning failure, it is arithmetic. A least-squares consensus equalises the
+residuals of the conditions it is built from: for a face read at 2x in one condition and correctly
+in the other, the residuals of both from the pooled solution are equal to 1e-16 relative, so an
+outlier test at K=2 carries no information at all — `robust_gain` is exactly 1.000. A per-face
+median is the estimator that does discriminate, and its breakdown point is why the extra rig is
+needed: at K=2 the median *is* the mean, at K=3 one reading of three is outvoted.
+
+With three conditions the corrupted faces drop from 0.260 to 0.100 (2.6x) and the clean faces are
+untouched (0.054 -> 0.048). So the honest ordering of the three results is: the prior substitutes
+for a second condition (F3), two conditions buy nothing either way, and a *third* condition is
+what buys outlier rejection. A capture campaign aimed at robustness therefore needs three lighting
+conditions, not two — which is a different (and more expensive) requirement than the one F2 left
+open.
 
 ## Known gaps
 

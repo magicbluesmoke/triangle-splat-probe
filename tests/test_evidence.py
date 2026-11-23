@@ -32,6 +32,7 @@ def test_manifest_matches_the_files_on_disk():
         "rayraster_validate.json",
         "f2_capture.json",
         "f3_twolight.json",
+        "f4_outliers.json",
     }
     for rec in manifest["files"]:
         digest = hashlib.sha256((EV / rec["file"]).read_bytes()).hexdigest()
@@ -104,3 +105,15 @@ def test_f3_report_backs_the_two_condition_claims():
     # and the unknown exposure is not what limits the estimate
     assert abs(bare["joint_unknown_scale"] - bare["joint_known_scale"]) < 0.02
     assert prior["single_A"] < bare["single_A"]
+
+
+def test_f4_report_backs_the_outlier_claims():
+    """Two conditions cannot outvote an outlier; three can."""
+    rep = load("f4_outliers.json")
+    assert rep["corrupted_faces"] > 100
+    two, three = rep["results"]["k2"], rep["results"]["k3"]
+    assert abs(two["robust_gain"] - 1.0) < 1e-6, "K=2 reweighting must be a no-op"
+    assert three["robust_gain"] < 0.5, "K=3 must cut the corrupted-face error"
+    assert three["robust"]["corrupted"] < 0.5 * three["plain"]["corrupted"]
+    # the clean faces must not be harmed by the reweighting
+    assert three["robust"]["clean"] <= three["plain"]["clean"] * 1.05

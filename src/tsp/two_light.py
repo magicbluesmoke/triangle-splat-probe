@@ -37,14 +37,15 @@ import numpy as np
 from . import albedo_prior as prior
 
 
-def _solve_albedo(pools, scales, edges, lam, solver):
+def _solve_albedo(pools, scales, edges, lam, solver, weights=None):
     """Stacked normal equations: sum_k s_k^2 ata_k a = sum_k s_k atb_k."""
     ata = None
     atb = None
-    for pool, s in zip(pools, scales):
+    for idx, (pool, s) in enumerate(zip(pools, scales)):
         w = np.asarray(s, dtype=np.float64)[None, :]  # (1, 3)
-        a_k = pool["ata"] * (w ** 2)
-        b_k = pool["atb"] * w
+        f = np.ones_like(pool["ata"]) if weights is None else weights[idx]
+        a_k = f * pool["ata"] * (w ** 2)
+        b_k = f * pool["atb"] * w
         if ata is None:
             ata, atb = a_k, b_k
         else:
@@ -71,9 +72,71 @@ def _scales(pools, albedo, prior_scales=None):
     return out
 
 
+def condition_estimates(pools) -> list[np.ndarray]:
+    """Per-face albedo each condition would give on its own (pi * atb / ata)."""
+    out = []
+    for pool in pools:
+        ata = np.maximum(pool["ata"], 1e-12)
+        out.append(np.pi * pool["atb"] / ata)
+    return out
+
+
+def cross_condition_weights(pools, k: float = 3.0, floor: float = 1e-6):
+    """Weight each condition by how far it sits from the median of all conditions.
+
+    The obvious test - residuals against the joint least-squares solution -
+    cannot work, and this is measured rather than argued: for a face read at 2x
+    in one condition and correctly in the other, the residuals from the pooled
+    solution are equal to 1e-16 relative. Least squares equalises residual norms
+    by construction.
+
+    A per-face median is the estimator that does discriminate, and its breakdown
+    point explains the condition count: with K=2 the median *is* the mean, so
+    both readings sit equidistant and both are discounted; at K=3 one corrupted
+    reading of three is outvoted, and the median is not contaminated by it
+    (leaving the corrupted condition out of its own reference does not work: the
+    two survivors are then a mean, so the honest condition is blamed too).
+    """
+    est = condition_estimates(pools)
+    ref = np.median(np.stack(est), axis=0)
+    # The spread of the disagreements is the natural scale, but when most faces
+    # agree exactly its median is 0 and every face looks like an outlier; a floor
+    # tied to the data's own magnitude (1% of the typical albedo) keeps the test
+    # from being decided by rounding.
+    floor = max(floor, 0.01 * float(np.median(np.abs(ref))))
+    weights = []
+    for e in est:
+        r = np.abs(e - ref)
+        scale = np.maximum(np.median(r, axis=0, keepdims=True), floor)
+        weights.append(np.exp(-0.5 * (r / (k * scale)) ** 2))
+    return normalize_weights(weights)
+
+
+def normalize_weights(weights: list[np.ndarray]) -> list[np.ndarray]:
+    """Per face, the best-fitting condition keeps weight 1 and the rest are
+    discounted relative to it.
+
+    Without this a corrupted face can lose *every* condition's weight and the
+    solve falls back to the ridge (measured: a face reading 2x in one condition
+    and correctly in the other converged to 0.006 instead of 0.31).
+    """
+    stack = np.stack(weights)  # (k, faces, 3)
+    top = np.maximum(stack.max(axis=0), 1e-12)  # (faces, 3)
+    out = [w / top for w in stack]
+    # If every condition lost its weight the face would fall back to the ridge;
+    # a tie means the test has no opinion, so keep the evidence instead.
+    dead = stack.max(axis=0) < 1e-6
+    if dead.any():
+        for w in out:
+            w[dead] = 1.0
+    return out
+
+
 def joint_solve(pools, edges, lam: float = 0.0, unknown_scale: bool = True,
                 anchors: list[int] | None = None, iters: int = 40,
-                solver: str = "amg", tol: float = 1e-8) -> dict:
+                solver: str = "amg", tol: float = 1e-8,
+                robust: bool = False, robust_k: float = 3.0,
+                weights: list[np.ndarray] | None = None) -> dict:
     """Solve ``a`` over several conditions.
 
     ``pools`` is a list of dicts with ``ata`` (faces, 3), ``atb`` (faces, 3).
@@ -88,8 +151,14 @@ def joint_solve(pools, edges, lam: float = 0.0, unknown_scale: bool = True,
     scales = [np.ones(3) for _ in pools]
     albedo = np.full((n, 3), 0.5)
     history = []
-    for it in range(iters if unknown_scale else 1):
-        albedo_new = np.clip(_solve_albedo(pools, scales, edges, lam, solver), 0.0, 1.0)
+    # Robust reweighting is deliberately *one-shot*: residuals are measured
+    # against the unweighted solution and then fixed. Re-deriving them from the
+    # evolving estimate oscillates - once the outlier is rejected the surviving
+    # residual is small, so the next pass re-admits the outlier.
+    for it in range(2 if robust else (iters if unknown_scale else 1)):
+        albedo_new = np.clip(_solve_albedo(pools, scales, edges, lam, solver, weights), 0.0, 1.0)
+        if robust and it == 0:
+            weights = cross_condition_weights(pools, robust_k)
         if unknown_scale:
             scales = _scales(pools, albedo_new, scales)
             # pin a global scale: the mean exposure over conditions is 1
@@ -101,7 +170,7 @@ def joint_solve(pools, edges, lam: float = 0.0, unknown_scale: bool = True,
         albedo = albedo_new
         history.append({"iter": it, "delta": delta,
                         "scales": [np.asarray(s).round(6).tolist() for s in scales]})
-        if delta < tol:
+        if delta < tol and it >= 1:
             break
     return {"albedo": albedo, "scales": [np.asarray(s).round(6).tolist() for s in scales],
             "iterations": len(history), "history": history[-5:],
