@@ -37,6 +37,7 @@ ALLOWLIST = (
     "f6_gpu_pcf.json",  # F6 GPU frame cost, 3x3 PCF shadow map
     "f6_gpu_pcss.json",  # F6 GPU frame cost, PCSS shadow map
     "f7_hall_solve.json",  # F7 second class: sweep, chosen lambda, held-out relight
+    "f7_gallery_solve.json",  # F7 third class: the held-out minimum at zero prior
 )
 
 ROOT = Path(__file__).resolve().parents[1]

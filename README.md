@@ -76,7 +76,7 @@ Cycles CPU, no display server). What exists and runs:
 | F6 GPU frame cost (`scripts/f6_gpu_probe.py`) | measured | Room 973k: 11.1 ms sun-only, 50.2 ms 3x3 PCF, 142.8 ms PCSS at 640x480 |
 | F6 GPU channel match (`scripts/f6_validate.py`) | gate fails, named | N.L exact (corr 1.0000); penumbra MAE 0.102 puts v000/v022 at 25.6/25.8 dB, v006/v014 pass |
 | F7 Garden pre-check (`scripts/build_garden_f7.py`) | blocked, measured | model 16.1 dB rig A / 7.5 dB rig B vs the Garden's own render; sun reaches 1.6% of faces |
-| F7 second class (`--class hall`) | **transfers** | albedo 2.50% median (room 3.18%), relight 30.93 dB (room 32.36); lambda selector not identified at 46% coverage |
+| F7 second/third class (`--class hall|gallery`) | **solve transfers** | hall 2.50% / 30.93 dB, gallery 5.43% / 32.30 dB (room 3.18% / 32.36); lambda rule fails on all three coverages |
 | Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (123 tests) |
 | Smoke harness with regression guards | working | `./scripts/smoke.sh` -> SMOKE OK, includes raster validation |
 
@@ -836,67 +836,86 @@ dataset: it would fit the model's own visibility error and report it as albedo
 error.
 
 
-### F7 — the second class: a 12 m hall with columns
+### F7 — second and third classes: the solve transfers, the lambda rule does not
 
-`blender/build_synthetic.py --class hall` builds the set the transfer question
-needs: 12.0 x 5.0 x 3.6 instead of the room's 5.2 cube, five 48-sided columns
-down the length, a raised platform with a torus, and two materials the room
-does not have. Same two-step discipline as `gt24_flat`: build and export the
-soup, then re-render the GT from that soup, so the solver and the renderer see
-byte-identical geometry. Cameras orbit at radius d/2 = 2.5 (a ring larger than
-that would put cameras behind the back wall and film its exterior while still
-producing plausible-looking images), target 1.26 = 0.35 h, 24 views.
+`blender/build_synthetic.py --class hall|gallery` builds the sets the transfer
+question needs. Both keep the open-set convention (no ceiling, no front wall)
+and the room's two rigs verbatim - same two lighting conditions, not re-anchored
+per scene - then export a soup and re-render the GT from that soup, so the solver
+and the renderer see byte-identical geometry.
 
-Rigs are the room's, verbatim - same two lighting conditions, not re-anchored.
-A sweep at 2.5x and 4x the fill energies moved the covered-pixel black fraction
-by two points and raised clipping (v018_A 0.59 -> 0.65), so the darkness is
-open front, not under-exposure, and rescaling would have bought nothing while
-breaking the "same conditions" claim. The hall's two dead views (mean 0.02, 96%
-black) are cameras looking out through the open end; they carry no mask and
-contribute no equations.
+| | room | hall | gallery |
+|---|---|---|---|
+| geometry | 5.2 cube | 12.0 x 5.0 x 3.6, 5 columns | 8.0 x 6.0 x 3.0, 2x4 columns |
+| faces | 5,582 | 6,346 | 3,098 |
+| seen by rig A | 4,308 (77%) | 2,922 (46%) | 1,948 (63%) |
+| albedo median rel err | 3.18% | **2.50%** | 5.43% |
+| albedo p90 rel err | 4.93% | **2.93%** | 8.04% |
+| held-out relight, 6 views | 32.36 dB | 30.93 dB | **32.30 dB** |
+| chosen lambda | 1e3 | 1e4 | 1e3 |
 
-Same solve, same flags as the room control (`--solver direct --relight-rig B
---relight-views 6`), 6.4 minutes each:
+The room column is a control run in the same code before either new class is
+read; it reproduces the published 3.18% / 32.36 dB exactly, and the hall's
+report was re-run from a rebuilt dataset to 2.4996% vs 2.5007% and the same
+30.93 dB, so all four columns are one measurement. The gallery is the best
+relight of the three and the worst albedo: 63% coverage leaves more unseen
+faces to smooth, and its two inner columns throw contact shadows a shadow map
+only approximates, which the fit absorbs into albedo.
 
-| metric | room (5,582 faces) | hall (6,346 faces) |
-|---|---|---|
-| faces seen by rig A | 4,308 (77%) | 2,922 (46%) |
-| shared-edge pairs | 8,365 | 9,511 |
-| albedo median rel err | 3.18% | **2.50%** |
-| albedo p90 rel err | 4.93% | **2.93%** |
-| weak-190 median | 3.28% | 2.50% |
-| held-out relight, 6 views | 32.36 dB | **30.93 dB** |
-| chosen lambda (x median ata) | 1e3 | 1e4 |
+**The solve transfers.** Two different topology classes, one long and one
+column-dense, land within 1.5 dB of the room's held-out relight with lower or
+comparable face error. The hall's own ceiling (shading with the true faces, six
+views) is rig A 28.88 dB / rig B 30.46, against the room's 32.10 / 31.14 - the
+fitted solve reaches 30.93 on rig B, 0.5 dB above that rig's ceiling, which is
+what a fit does when it can absorb part of the model's error.
 
-The room control reproduces the published 3.18% / 32.36 dB exactly before the
-hall is read, so the two columns are the same measurement.
+**The lambda selection rule does not have an interior minimum to transfer.** The
+selector (`choose_lambda`) drops lam 0, takes the best held-out median, keeps
+everything within 1.25x of it, then breaks the tie on p90 and prefers the
+smallest lambda. Measured on the three tracked reports:
 
-**The solve transfers.** Albedo error is lower on the harder scene and the
-held-out relight loses 1.4 dB, inside the F1 gate (relight within 3 dB of the
-model's own ceiling). That ceiling, measured by shading the hall with its true
-faces under the same protocol: rig A median 28.88 dB (28.42-30.94 across the
-six views), rig B 30.46 (28.46-31.03), against the room's 32.10 / 31.14. The
-hall's A ceiling sits 3.2 dB lower because five columns throw contact shadows
-onto a 2.5 m camera ring and the shadow-mapped visibility approximates them;
-the fitted solve reaches 30.93 dB on rig B, 0.5 dB above that rig's own ceiling,
-which is what a fit does when it can absorb part of the model's error.
+| class | coverage | held-out median minimum | chosen | how the choice was made |
+|---|---|---|---|---|
+| room | 77% | grid edge 1e6 (0.0253) | 1e3 | p90 tiebreak inside a 5-point plateau |
+| gallery | 63% | **lam 0** (0.0335; nonzero best 0.0517) | 1e3 | p90 tiebreak inside a 5-point plateau |
+| hall | 46% | grid edge 1e6 (0.0062) | 1e4 | p90 tiebreak inside a 4-point plateau |
 
-One thing did not transfer cleanly, and it is the lambda selector, not the
-solve. On the room the held-out curve turns up at 1e4 (0.021 -> 0.046) and the
-minimum sits well inside the grid. On the hall the two criteria point in
-opposite directions: held-out error keeps falling to the grid edge (0.1695 at
-lam 0, 0.0227 at 1e2, 0.0062 at 1e6 - no interior minimum), while the weak-band
-error bottoms at 1e1 (0.0226) and then flattens at 0.0250. With 46% of faces
-seen instead of 77%, smoothing toward neighbours always helps a held-out sample,
-so the criterion stops discriminating. The selector's guard landed on 1e4; the
-albedo error is flat from 1e1 to 1e6 (2.35% to 2.50%) and the sweep's relight
-proxy moves 0.1 dB across the whole range, so the outcome is insensitive here -
-but the *selection rule* is not identified on a half-observed scene and should
-not be quoted as a tuned constant. If a third class shows the same, the rule
-needs a criterion that does not rely on an interior minimum existing
-(evidence-weighted smoothing strength, calibrated against coverage).
+The held-out median never has an interior minimum in any class: it decreases to
+the grid edge on the room and the hall and is already best at zero prior on the
+gallery, so the boundary the optimum lands on flips with coverage (63% gives the
+opposite answer to both 46% and 77%). No class was ever selected by its minimum. What actually decides the number is the p90 tiebreak
+inside a plateau, and that is what differs between classes (1e3, 1e3, 1e4). The
+weak-band error does turn over (1e2 on the room, 1e1 on the hall, 0 on the
+gallery) but it is not the selection criterion.
+
+On the gallery the two criteria point in opposite directions outright: albedo
+error improves from 10.15% at lam 0 to 5.14% at 1e5 while held-out error gets
+*worse* (0.0335 -> 0.0517). The held-out sample is well-observed by
+construction, so on a partly-seen mesh it prefers the solution that flatters
+itself. Three coverages spread over 30 points put the optimum at two different
+boundaries and three different tiebreak winners; there is no story in which a
+fourth class puts the rule right. **Replace the criterion**: choose the smoothing strength
+from coverage and evidence (how much information the weak band carries) instead
+of from a minimum that does not exist.
+
+Docs and guards from this pass: the builder declares each class's obstacle
+footprints and asserts the camera ring's clearance in classes that opt in (the
+gallery). The hall keeps its original layout verbatim so its report stays valid,
+and that layout has one frame the guard would have caught: v007 sits 0.185 m
+from a column face, so its image is 96% black at 100% coverage - it contributes
+equations for those faces and almost no information. The clearance check exists
+because a ring of 0.92 d/2 did put cameras *inside* columns during this pass,
+which renders an all-dark frame that still looks like a lighting result.
 
 ## Known gaps
+
+- **The F1 lambda table (the one with a 24.40 dB relight column) is not
+  reproducible from the tracked sweep.** `evidence/albedo_solve_flat.json`
+  reports 3-view relights of 32.6 dB and a held-out median that decreases to the
+  grid edge, not the turnover the table shows at 1e4. It was measured in an
+  earlier configuration; the current numbers are the tracked ones and the F7
+  section above uses only those. The table needs re-deriving or deleting before
+  it is quoted as current.
 
 - **The old canonical GT was in a different shading class (fixed 2026-11-22).** `gt24_lambert`
   came from the procedural room, so sphere/cylinder/cone carried interpolated vertex normals;
@@ -1005,19 +1024,16 @@ needs a criterion that does not rely on an interior minimum existing
    at 640x480) and accept a shadow-map approximation only for moving ones. Do not spend another
    pass tuning PCF.
 
-7. **The hall answered the transfer question; the lambda selector did not.**
-   The same protocol on `--class hall` gives 2.50% median albedo error and 30.93
-   dB held-out relight against the room's 3.18% / 32.36 dB, both inside the F1
-   gate - the representation transfers to a different topology class. The open
-   item is the *selection rule*: at 46% face coverage the held-out curve falls
-   monotonically to the grid edge, so it no longer identifies a lambda, and the
-   chosen 1e4 is a guard artifact rather than a tuned constant (the outcome is
-   flat across 1e1-1e6, so nothing measured is wrong, but the rule is not
-   validated). Next: either a third class to see whether the turnover returns
-   with coverage, or replace the criterion with an evidence-weighted smoothing
-   strength that does not need a minimum to exist. The Garden stays out of this:
-   its pre-check (16.1 / 7.5 dB, sun on 1.6% of faces) shows the visibility
-   model fails before albedo is involved.
+7. **The solve transfers to two more classes; the lambda rule does not, and
+   coverage does not explain it.** Hall 2.50% / 30.93 dB, gallery 5.43% / 32.30
+   dB, against the room's 3.18% / 32.36 - all inside the F1 gate. But the
+   held-out selection minimum sits at 1e3 on the room (77% coverage), at *zero
+   prior* on the gallery (63%), and at the grid edge on the hall (46%), so
+   three coverages gave three argmins and a fourth class would not settle it.
+   Replace the criterion: pick the smoothing strength from coverage and
+   evidence instead of from a minimum that may not exist. The Garden stays out
+   of this: its pre-check (16.1 / 7.5 dB, sun on 1.6% of faces) shows the
+   visibility model fails before albedo is involved.
 
 ## Layout
 
@@ -1046,7 +1062,7 @@ scripts/indirect_gate.py     one-bounce cache gate with a fitted effective coeff
 scripts/f6_gpu_probe.py     GPU frame: geometry / sun / shadow-map timing on a soup
 scripts/f6_validate.py      one-process CPU-vs-GPU channel gate: luminance, N.L, visibility
 scripts/build_garden_f7.py  F7: Garden cameras/rigs + GT, and its pre-check
-blender/build_synthetic.py  --class room|hall: authored-albedo sets with GT
+blender/build_synthetic.py  --class room|hall|gallery: authored-albedo sets with GT
 blender/render_calib.py      one light at a time, for unit calibration
 scripts/collect_evidence.py  copies the cited reports into evidence/ + sha256 manifest
 scripts/smoke.sh        end-to-end check
@@ -1093,8 +1109,14 @@ $BLENDER_BIN --background --python blender/build_synthetic.py -- \
   --class hall --out data/f7_hall --views 24 --no-specular                    # F7 second class
 $BLENDER_BIN --background --python blender/build_synthetic.py -- \
   --class hall --soup data/f7_hall/scene.npz --out data/f7_hall --views 24 --no-specular
+$BLENDER_BIN --background --python blender/build_synthetic.py -- \
+  --class gallery --out data/f7_gallery --views 24 --no-specular                # third class
+$BLENDER_BIN --background --python blender/build_synthetic.py -- \
+  --class gallery --soup data/f7_gallery/scene.npz --out data/f7_gallery --views 24 --no-specular
 .venv/bin/python scripts/solve_albedo.py --gt data/f7_hall --rig A \
   --relight-rig B --relight-views 6 --solver direct --out out/f7_hall_solve.json
+.venv/bin/python scripts/solve_albedo.py --gt data/f7_gallery --rig A \
+  --relight-rig B --relight-views 6 --solver direct --out out/f7_gallery_solve.json
 ```
 
 ## Handoff format

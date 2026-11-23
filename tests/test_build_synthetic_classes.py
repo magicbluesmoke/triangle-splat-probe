@@ -44,24 +44,50 @@ needs_hall = pytest.mark.skipif(
 def test_class_table_is_declared_when_bpy_is_available():
     if CLASSES is None:
         pytest.skip("bpy not importable outside Blender")
-    assert set(CLASSES) >= {"room", "hall"}
+    assert set(CLASSES) >= {"room", "hall", "gallery"}
     room, hall = CLASSES["room"], CLASSES["hall"]
     assert hall["w"] != room["w"], "a second class must differ in extent"
     assert max(hall.values()) / min(hall.values()) > 2.0, "the hall should be a long space, not a cube"
 
 
-@needs_hall
-def test_hall_frame_records_its_class_and_camera_anchor():
-    frame = json.loads((HALL / "frame.json").read_text())
-    assert frame["class"] == "hall"
-    assert frame["dims"]["w"] == pytest.approx(12.0)
+@pytest.mark.parametrize(("cls", "width"), [("hall", 12.0), ("gallery", 8.0)])
+def test_frame_records_its_class_and_camera_anchor(cls, width):
+    d = ROOT / "data" / f"f7_{cls}"
+    if not (d / "frame.json").exists():
+        pytest.skip(f"data/f7_{cls} not built")
+    frame = json.loads((d / "frame.json").read_text())
+    assert frame["class"] == cls
+    assert frame["dims"]["w"] == pytest.approx(width)
     assert frame["camera_target_z"] == pytest.approx(frame["dims"]["h"] * 0.35)
 
 
-@needs_hall
-def test_hall_cameras_stay_inside_the_open_set():
-    cams = json.loads((HALL / "cameras.json").read_text())
-    frame = json.loads((HALL / "frame.json").read_text())
+def test_clearance_checked_classes_keep_their_ring_out_of_obstacles():
+    """Arithmetic guard, no bpy: a class that opts into clearance must actually
+    satisfy it, so the builder's runtime assertion can never be the only check."""
+    if CLASSES is None:
+        pytest.skip("bpy not importable outside Blender")
+    import math
+
+    checked = [c for c in CLASSES.values() if c.get("check_clearance")]
+    assert checked, "the gallery is the class that opted into clearance checking"
+    for cfg in checked:
+        ring = cfg.get("ring_frac", 1.0) * cfg["d"] / 2.0
+        # camera elevation range in the builder is 8 +- 10 degrees
+        near = ring * math.cos(math.radians(18.0))
+        for ox, oy, rad in cfg["obstacles"]:
+            dist = math.hypot(ox, oy)
+            assert dist + rad + 0.15 <= near or dist - rad - 0.15 >= ring, (
+                f"an obstacle at radius {dist:.2f} intersects the {ring:.2f} camera ring"
+            )
+
+
+@pytest.mark.parametrize("cls", ["hall", "gallery"])
+def test_cameras_stay_inside_the_open_set(cls):
+    d0 = ROOT / "data" / f"f7_{cls}"
+    if not (d0 / "cameras.json").exists():
+        pytest.skip(f"data/f7_{cls} not built")
+    cams = json.loads((d0 / "cameras.json").read_text())
+    frame = json.loads((d0 / "frame.json").read_text())
     w, d = frame["dims"]["w"], frame["dims"]["d"]
     assert len(cams) == 24
     for c in cams:

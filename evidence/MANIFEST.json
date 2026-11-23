@@ -1,6 +1,6 @@
 {
-  "commit": "0fdda9f",
-  "collected_utc": "2026-11-23T05:22:22+00:00",
+  "commit": "0ed732e",
+  "collected_utc": "2026-11-23T15:20:35+00:00",
   "files": [
     {
       "file": "verdict.json",
@@ -85,6 +85,13 @@
       "bytes": 17994,
       "sha256": "c914fa9d4273eb118da457c73bf67226ef05b033303b3465be7e312289a30994",
       "source_mtime": "2026-11-23T05:16:43+00:00"
+    },
+    {
+      "file": "f7_gallery_solve.json",
+      "source": "out/f7_gallery_solve.json",
+      "bytes": 17710,
+      "sha256": "5374d4be39fe458e4ae759f5566c88f213ee6b8c257c13d31510a624459eb760",
+      "source_mtime": "2026-11-23T15:06:55+00:00"
     }
   ]
 }

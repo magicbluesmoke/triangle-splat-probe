@@ -42,8 +42,27 @@ ROOM = {"w": 5.2, "d": 5.2, "h": 2.6}
 # five columns down the length, a raised platform, and a longer face-size tail
 # from 48-sided cylinders meeting flat walls. The answer F7 wants is whether the
 # albedo solve and the prior transfer to this, not whether the room repeats.
+# Obstacles are the column/plinth footprints. A camera ring that crosses one
+# puts the camera *inside* a column: the frame renders 100% covered and 100%
+# dark, contributes equations for those faces, and looks like a lighting result.
+# They are declared so main() can assert clearances instead of hoping.
+# The hall keeps its historical layout verbatim (ring_frac 1.0, columns at
+# |x| <= 3.6, no clearance check): its solve report is the first F7 result and
+# re-jigging the geometry would orphan it. One of its 24 rig A frames (v007)
+# stands 0.185 m from a column face and is 96% black at full coverage - stated
+# in the README rather than fixed here.
 HALL = {"w": 12.0, "d": 5.0, "h": 3.6}
-CLASSES = {"room": ROOM, "hall": HALL}
+
+# Third class, for the lambda question: same open-set convention, but a dense
+# column screen (2 x 4) so rig A sees a much smaller fraction of faces than the
+# room's 77% and rather more than the hall's 46%. Coverage is the variable the
+# selection rule appears to depend on, so this class exists to move it, not to
+# be a nicer picture.
+GALLERY = {
+    "w": 8.0, "d": 6.0, "h": 3.0, "ring_frac": 0.9, "check_clearance": True,
+    "obstacles": [(-1.2, -1.4, 0.30), (1.2, -1.4, 0.30), (-1.2, 0.4, 0.30), (1.2, 0.4, 0.30)],
+}
+CLASSES = {"room": ROOM, "hall": HALL, "gallery": GALLERY}
 
 # Dielectric specular level of the Principled BSDF. The probe's shading model is
 # pure Lambertian, so a specular lobe in the GT shows up as a Fresnel rim the
@@ -156,6 +175,30 @@ def build_hall():
         add_primitive("cone", (3.2, -1.0, 0.45), (0.5, 0.5, 0.45), mats["red"]),
         add_primitive("sphere", (1.5, -1.2, 0.42), (0.42, 0.42, 0.42), mats["green"]),
         add_primitive("cube", (2.6, 0.1, 0.35), (0.7, 0.7, 0.7), mats["blue"]),
+    ]
+    return mat_mats(mats), objects
+
+
+def build_gallery():
+    """Courtyard gallery: a 2 x 4 column screen plus a central plinth."""
+    mats = {name: make_material(name, rgb, rough) for name, rgb, rough in MATERIALS}
+    w, d, h = GALLERY["w"], GALLERY["d"], GALLERY["h"]
+    span = max(w, d) * 1.4
+    add_plane("floor", span, (0, 0, 0), (0, 0, 0), mats["floor"])
+    add_plane("wall_back", span, (0, d / 2, h / 2), (math.pi / 2, 0, 0), mats["wall"])
+    add_plane("wall_left", span, (-w / 2, 0, h / 2), (math.pi / 2, 0, math.pi / 2), mats["wall"])
+    add_plane("wall_right", span, (w / 2, 0, h / 2), (math.pi / 2, 0, -math.pi / 2), mats["wall"])
+
+    objects = []
+    for i, (x, y, rad) in enumerate(GALLERY["obstacles"]):
+        objects.append(add_primitive("cylinder", (x, y, h / 2), (rad, rad, h / 2),
+                                     mats["stone" if i % 2 else "wall"]))
+    objects += [
+        add_primitive("cube", (0.0, 1.9, 0.35), (1.1, 0.5, 0.35), mats["stone"]),
+        add_primitive("sphere", (0.0, 1.9, 0.95), (0.32, 0.32, 0.32), mats["blue"]),
+        add_primitive("cube", (-3.0, -1.9, 0.2), (0.6, 1.4, 0.2), mats["ochre"]),
+        add_primitive("cube", (3.0, -1.9, 0.2), (0.6, 1.4, 0.2), mats["ochre"]),
+        add_primitive("cone", (0.0, -2.0, 0.4), (0.45, 0.45, 0.4), mats["red"]),
     ]
     return mat_mats(mats), objects
 
@@ -447,8 +490,12 @@ def main() -> int:
 
     setcfg = CLASSES[args.cls]
     if args.dist is None:
-        # ring radius = open half-depth, so no camera ever crosses a wall
-        args.dist = setcfg["d"] / 2.0
+        # ring radius = a fraction of the open half-depth. At exactly d/2 the
+        # az=180 cameras sit in the back-wall plane: with a column screen in
+        # front they render an all-black frame that still has coverage and is
+        # silently counted in the solve. The room's historical set uses 1.0 and
+        # is left alone so its published numbers stay reproducible.
+        args.dist = setcfg.get("ring_frac", 1.0) * setcfg["d"] / 2.0
     W, H = (int(x) for x in args.res.lower().split("x"))
     out = Path(args.out)
     (out / "gt").mkdir(parents=True, exist_ok=True)
@@ -460,10 +507,8 @@ def main() -> int:
         soup_shaded = soup_obj.data.materials[0]
         scene_stats = {"soup": str(args.soup), "faces": len(soup_obj.data.polygons)}
         (out / "scene.npz").write_bytes(Path(args.soup).read_bytes())
-    elif args.cls == "hall":
-        build_hall()
     else:
-        build_room()
+        {"room": build_room, "hall": build_hall, "gallery": build_gallery}[args.cls]()
 
     world = bpy.data.worlds.new("W")
     world.use_nodes = True
@@ -485,10 +530,21 @@ def main() -> int:
 
     setup_render((W, H), args.samples)
     cameras = []
+    cam_locations = []
     for i in range(args.views):
         az = 360.0 * i / args.views
         el = 8.0 + 10.0 * math.sin(math.radians(360.0 * i / args.views))
         cam = add_camera(az, el, args.dist, target=(0, 0, setcfg["h"] * 0.35))
+        cam_locations.append((i, cam.location.copy()))
+        # a camera inside a column renders a 100%-covered, 100%-dark frame that
+        # still feeds the solve: assert the clearance instead of reviewing it
+        for ox, oy, rad in (setcfg.get("obstacles", []) if setcfg.get("check_clearance") else []):
+            d = math.hypot(cam.location.x - ox, cam.location.y - oy)
+            if d < rad + 0.15:
+                raise RuntimeError(
+                    f"camera {i} at ({cam.location.x:.2f},{cam.location.y:.2f}) is {d:.2f} from "
+                    f"the obstacle at ({ox},{oy}) r={rad}: inside the clearance"
+                )
         cam.data.clip_end = 100.0
         # A camera outside the set wall films the wall's exterior and silently
         # ruins the GT (it happened: dist 2.6 with walls at +-1.8).

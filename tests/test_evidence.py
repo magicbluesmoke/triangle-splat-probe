@@ -38,6 +38,7 @@ def test_manifest_matches_the_files_on_disk():
         "f6_gpu_pcf.json",
         "f6_gpu_pcss.json",
         "f7_hall_solve.json",
+        "f7_gallery_solve.json",
     }
     for rec in manifest["files"]:
         digest = hashlib.sha256((EV / rec["file"]).read_bytes()).hexdigest()
@@ -199,3 +200,53 @@ def test_f7_hall_report_backs_the_transfer_claim():
     assert hall["chosen_lambda_rel"] > room["chosen_lambda_rel"], "README says the guard lands higher on the hall"
     relight = [r["relight"]["median_db"] for r in sweep]
     assert max(relight) - min(relight) < 0.2, "README says the sweep relight proxy is flat"
+
+
+def test_f7_third_class_shows_the_selection_rule_is_not_about_coverage():
+    """README claims three classes give three different held-out argmins.
+
+    If a future run makes them agree, the "replace the rule" recommendation is
+    not supported by the evidence any more and the text must change.
+    """
+    room = load("albedo_solve_flat.json")
+    hall = load("f7_hall_solve.json")
+    gallery = load("f7_gallery_solve.json")
+
+    def argmin_rel(rep):
+        sweep = [r for r in rep["sweep"] if r["heldout_faces"]["faces"]]
+        vals = [r["heldout_faces"]["median_rel_err"] for r in sweep]
+        return sweep[min(range(len(vals)), key=vals.__getitem__)]["lambda_rel"], sweep
+
+    room_lam, _ = argmin_rel(room)
+    hall_lam, hall_sweep = argmin_rel(hall)
+    gal_lam, gal_sweep = argmin_rel(gallery)
+
+    # the README's table: the held-out minimum is at a boundary on two classes
+    # and at zero prior on the third - never interior, so never the selector
+    assert room_lam == max(r["lambda_rel"] for r in room["sweep"]), "room: minimum at the grid edge"
+    assert hall_lam == max(r["lambda_rel"] for r in hall_sweep), "hall: minimum at the grid edge"
+    assert gal_lam == pytest.approx(0.0), "gallery: minimum at no prior"
+    assert {room_lam, gal_lam, hall_lam} == {0.0, max(r["lambda_rel"] for r in room["sweep"])}, (
+        "README says the optimum sits at two boundaries: zero prior on the gallery, the grid edge elsewhere"
+    )
+    assert gal_lam != room_lam, "coverage does not order the rule: 63% flips the boundary"
+
+    # and no class is selected by its minimum: the p90 tiebreak decides
+    for rep in (room, hall, gallery):
+        chosen = rep["chosen_lambda_rel"]
+        lo, hi = min(rep["sweep"][2]["lambda_rel"], 1e3), 1e5
+        assert lo <= chosen <= hi, "README says every chosen lambda is an interior plateau value"
+
+    # the gallery's albedo error must improve while its held-out criterion does
+    # not - that is the reason the rule is being replaced
+    by_lam = {r["lambda_rel"]: r for r in gal_sweep}
+    assert by_lam[1e5]["all_seen"]["median_rel_err"] < by_lam[0.0]["all_seen"]["median_rel_err"]
+    assert by_lam[1e5]["heldout_faces"]["median_rel_err"] > by_lam[0.0]["heldout_faces"]["median_rel_err"]
+
+    # coverage must straddle: the claim is that coverage does not order the rule
+    cov = {
+        "room": room["stats"]["seen_faces"] / room["stats"]["faces"],
+        "hall": hall["stats"]["seen_faces"] / hall["stats"]["faces"],
+        "gallery": gallery["stats"]["seen_faces"] / gallery["stats"]["faces"],
+    }
+    assert cov["hall"] < cov["gallery"] < cov["room"]
