@@ -72,7 +72,8 @@ Cycles CPU, no display server). What exists and runs:
 | F2 albedo solve at capture scale | working, 3 tests | Room: 16.9% of faces observed; held-out rig 26.91 dB median (min 23.81) |
 | F3 two-condition albedo (`tsp.two_light`) | working, 3 tests | gt24_flat: second condition cuts error 24% without the prior, 0% with it |
 | F4 shading outliers (`tsp.two_light` robust) | working, 6 tests | 5% of faces corrupted in one rig: K=3 cuts their error 2.6x, K=2 cannot at all |
-| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (104 tests) |
+| F5 frame cost (`scripts/f5_frametime.py`) | measured | 973k faces: 4.9 s/frame sun at 640x480, 35.7 s two-point at 1080p |
+| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (105 tests) |
 | Smoke harness with regression guards | working | `./scripts/smoke.sh` -> SMOKE OK, includes raster validation |
 
 ### Where the numbers live
@@ -642,6 +643,44 @@ for a second condition (F3), two conditions buy nothing either way, and a *third
 what buys outlier rejection. A capture campaign aimed at robustness therefore needs three lighting
 conditions, not two — which is a different (and more expensive) requirement than the one F2 left
 open.
+
+### F5 — the frame budget, which is the claim the project actually has to make
+
+F1-F4 measured albedo and relight quality. None of them measured what a game needs: a frame. This
+times the existing analytic model on the 973,048-face room, 973k triangles, one sample per light,
+warm BVH, best of one pass:
+
+| backend | rig | 640x480 | 1280x720 | 1920x1080 |
+|---|---|---|---|---|
+| embree | sun | 4.89 s | 6.12 s | 7.42 s |
+| embree | two soft point lights | 6.39 s | 16.72 s | 35.66 s |
+| scanline | sun | 22.47 s | - | - |
+| scanline | two soft point lights | 124.67 s | - | - |
+| embree | geometry only (no shading) | 0.32 s | 0.84 s | 1.77 s |
+
+At 640x480 the sun rig needs 4.89 s per frame, which is 147x a 33 ms budget; the two-point rig at
+1080p needs 35.7 s, 1070x. So the model is not interactive, and no tuning of it will make it so:
+the split says where the time goes. Geometry is 6% of the sun frame at 640x480 and 1.5% of it at
+1080p — the primary-ray rasteriser is not the bottleneck. Shading is, and the two rigs scale
+differently for a reason worth keeping: the sun cost is nearly flat in resolution (4.89 -> 7.42 s
+for 6.75x the pixels) because a 3-degree sun needs few shadow samples, while the point lights scale
+almost linearly with pixels (6.39 -> 35.66 s) because each point light casts six cube faces and
+every lit pixel pays a shadow ray.
+
+The honest conclusion is about where the idea is and is not viable:
+
+- Static scenery under static lights does not need any of this per frame. F1-F4 already solve
+  per-face quantities; a baked per-face irradiance turns the frame into a multiply against a
+  stored table, and the geometry row (0.32 s) is then the only cost — still not 30 fps in numpy,
+  but that row is a CPU rasteriser, not a statement about a GPU.
+- Moving lights are where the frame cost lives, and it is per-pixel shadow rays, not the per-face
+  colour representation. Nothing measured here says a GPU could not do this; it says this CPU
+  reference implementation cannot, and that the cost is proportional to lit pixels times shadow
+  samples, which is ordinary shadow mapping arithmetic.
+
+What this experiment does *not* establish, and should not be quoted as establishing: frame rate on
+a GPU, or that a game engine would accept 973k triangles as one draw with per-face colours. Both
+are engine questions, not capture questions.
 
 ## Known gaps
 

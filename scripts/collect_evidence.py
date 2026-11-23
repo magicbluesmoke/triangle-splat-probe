@@ -32,6 +32,7 @@ ALLOWLIST = (
     "f2_capture.json",  # F2 capture-scale solve: sweep, held-out relight, ceiling row
     "f3_twolight.json",  # F3 two-condition albedo: known vs unknown exposure, with/without prior
     "f4_outliers.json",  # F4 outlier rejection: two conditions cannot, three can
+    "f5_frametime.json",  # F5 per-frame cost of the analytic model at capture scale
 )
 
 ROOT = Path(__file__).resolve().parents[1]

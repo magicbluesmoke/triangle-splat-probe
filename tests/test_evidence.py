@@ -33,6 +33,7 @@ def test_manifest_matches_the_files_on_disk():
         "f2_capture.json",
         "f3_twolight.json",
         "f4_outliers.json",
+        "f5_frametime.json",
     }
     for rec in manifest["files"]:
         digest = hashlib.sha256((EV / rec["file"]).read_bytes()).hexdigest()
@@ -117,3 +118,17 @@ def test_f4_report_backs_the_outlier_claims():
     assert three["robust"]["corrupted"] < 0.5 * three["plain"]["corrupted"]
     # the clean faces must not be harmed by the reweighting
     assert three["robust"]["clean"] <= three["plain"]["clean"] * 1.05
+
+
+def test_f5_report_backs_the_frame_budget_claim():
+    """The README calls the model non-interactive and blames per-pixel shading."""
+    rep = load("f5_frametime.json")
+    assert rep["faces"] > 900_000
+    rows = {(r["backend"], r["rig"], tuple(r["res"])): r for r in rep["shade"]}
+    sun = rows[("embree", "sun", (640, 480))]
+    point = rows[("embree", "two_point", (1920, 1080))]
+    assert sun["seconds"] > 3.0, "the model is not interactive at 640x480"
+    assert point["seconds"] > sun["seconds"] * 4
+    # geometry is a small fraction of the frame: the cost is shading, not raster
+    geom = {tuple(g["res"]): g["seconds"] for g in rep["geometry_only"]}
+    assert geom[(640, 480)] < 0.1 * sun["seconds"]

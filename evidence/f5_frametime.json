@@ -1,0 +1,126 @@
+{
+  "scene": "data/external/room.npz",
+  "faces": 973048,
+  "samples": 1,
+  "shade": [
+    {
+      "backend": "embree",
+      "rig": "sun",
+      "res": [
+        640,
+        480
+      ],
+      "pixels": 307200,
+      "seconds": 4.892,
+      "ms_per_frame": 4892.1,
+      "ms_per_megapixel": 15924.9
+    },
+    {
+      "backend": "embree",
+      "rig": "sun",
+      "res": [
+        1280,
+        720
+      ],
+      "pixels": 921600,
+      "seconds": 6.122,
+      "ms_per_frame": 6122.3,
+      "ms_per_megapixel": 6643.1
+    },
+    {
+      "backend": "embree",
+      "rig": "sun",
+      "res": [
+        1920,
+        1080
+      ],
+      "pixels": 2073600,
+      "seconds": 7.418,
+      "ms_per_frame": 7418.0,
+      "ms_per_megapixel": 3577.3
+    },
+    {
+      "backend": "embree",
+      "rig": "two_point",
+      "res": [
+        640,
+        480
+      ],
+      "pixels": 307200,
+      "seconds": 6.393,
+      "ms_per_frame": 6393.2,
+      "ms_per_megapixel": 20811.2
+    },
+    {
+      "backend": "embree",
+      "rig": "two_point",
+      "res": [
+        1280,
+        720
+      ],
+      "pixels": 921600,
+      "seconds": 16.724,
+      "ms_per_frame": 16723.6,
+      "ms_per_megapixel": 18146.3
+    },
+    {
+      "backend": "embree",
+      "rig": "two_point",
+      "res": [
+        1920,
+        1080
+      ],
+      "pixels": 2073600,
+      "seconds": 35.664,
+      "ms_per_frame": 35664.2,
+      "ms_per_megapixel": 17199.2
+    },
+    {
+      "backend": "scanline",
+      "rig": "sun",
+      "res": [
+        640,
+        480
+      ],
+      "pixels": 307200,
+      "seconds": 22.474,
+      "ms_per_frame": 22473.9,
+      "ms_per_megapixel": 73157.1
+    },
+    {
+      "backend": "scanline",
+      "rig": "two_point",
+      "res": [
+        640,
+        480
+      ],
+      "pixels": 307200,
+      "seconds": 124.672,
+      "ms_per_frame": 124671.6,
+      "ms_per_megapixel": 405832.1
+    }
+  ],
+  "geometry_only": [
+    {
+      "res": [
+        640,
+        480
+      ],
+      "seconds": 0.315
+    },
+    {
+      "res": [
+        1280,
+        720
+      ],
+      "seconds": 0.835
+    },
+    {
+      "res": [
+        1920,
+        1080
+      ],
+      "seconds": 1.769
+    }
+  ]
+}
