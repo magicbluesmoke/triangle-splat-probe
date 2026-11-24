@@ -28,7 +28,7 @@ from mathutils import Vector
 SRC = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC))
 
-from tsp.off_io import load_npz  # noqa: E402
+from tsp.off_io import load_npz
 
 
 def srgb_to_linear(c: np.ndarray) -> np.ndarray:
@@ -254,7 +254,7 @@ def main() -> int:
     set_rig(center=target, radius=radius)
     setup_render((W, H), args.samples)
 
-    stats = {"npz": str(args.npz), "tris": int(len(soup.faces)), "views": [], "warnings": []}
+    stats = {"npz": str(args.npz), "tris": len(soup.faces), "views": [], "warnings": []}
     stats.update(soup.stats())
 
     # push camera far plane out for large scenes

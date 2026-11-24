@@ -63,7 +63,7 @@ def analyse_view(d: Path, stem: str) -> dict:
 
     filled = ndimage.binary_fill_holes(mask)
     holes = filled & ~mask
-    lab, n = ndimage.label(mask)
+    lab, _n = ndimage.label(mask)
     sizes = np.bincount(lab.ravel())[1:]
     parts = sizes[sizes >= 8]
 
@@ -74,7 +74,7 @@ def analyse_view(d: Path, stem: str) -> dict:
     return {
         "view": stem,
         "coverage": round(float(mask.mean()), 4),
-        "silhouette_parts": int(len(parts)),
+        "silhouette_parts": len(parts),
         "part_area_top_frac": round(float(parts.max() / parts.sum()), 4) if len(parts) else 0.0,
         "hole_frac": round(float(holes.sum() / max(filled.sum(), 1)), 5),
         "normal_median_deg": round(float(np.median(ang)), 2) if len(ang) else None,

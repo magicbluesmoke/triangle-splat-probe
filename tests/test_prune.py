@@ -33,7 +33,7 @@ def test_weld_merges_unindexed_duplicates() -> None:
     weld, n = weld_vertices(soup.verts, tol=1e-3)
     assert n == 4
     assert len(np.unique(weld[soup.faces])) == 4
-    lab, sizes = face_components(soup.faces, weld)
+    _lab, sizes = face_components(soup.faces, weld)
     assert len(sizes) == 1 and sizes[0] == 2
 
 
@@ -41,7 +41,7 @@ def test_no_weld_reports_a_soup() -> None:
     soup = square(dup=True)
     weld, n = weld_vertices(soup.verts, tol=0)
     assert n == len(soup.verts)
-    lab, sizes = face_components(soup.faces, weld)
+    _lab, sizes = face_components(soup.faces, weld)
     assert len(sizes) == 2  # index-space isolation is real, and why welding exists
 
 

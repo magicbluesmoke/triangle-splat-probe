@@ -84,9 +84,9 @@ def test_no_prior_returns_baseline(name):
 
 # --- F8: lambda from a smoothing length in metres ---------------------------
 
-import numpy as np  # noqa: E402
+import numpy as np
 
-import tsp.albedo_prior as prior  # noqa: E402
+import tsp.albedo_prior as prior
 
 
 def grid_mesh(spacing: float, n: int = 4):

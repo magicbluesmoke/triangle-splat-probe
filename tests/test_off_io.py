@@ -7,8 +7,15 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from tsp.off_io import TriangleSoup, load_npz, read_coff, save_npz, synth_soup, write_coff
 from tsp import metrics
+from tsp.off_io import (
+    TriangleSoup,
+    load_npz,
+    read_coff,
+    save_npz,
+    synth_soup,
+    write_coff,
+)
 
 
 def test_coff_round_trip(tmp_path: Path) -> None:

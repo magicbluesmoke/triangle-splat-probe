@@ -33,7 +33,6 @@ from scipy.sparse.csgraph import connected_components
 
 from tsp.off_io import TriangleSoup, load_npz, save_npz
 
-
 # --------------------------------------------------------------------------- basics
 
 
@@ -90,10 +89,10 @@ def weld_vertices(verts: np.ndarray, tol: float) -> tuple[np.ndarray, int]:
         r = np.concatenate(rows)
         c = np.concatenate(cols)
         g = coo_matrix((np.ones(len(r), dtype=np.int8), (r, c)), shape=(ncell, ncell)).tocsr()
-        ncomp, cell_lab = connected_components(g, directed=False)
+        _ncomp, cell_lab = connected_components(g, directed=False)
     else:
         cell_lab = np.arange(ncell)
-    return cell_lab[cell_id].astype(np.int64), int(len(np.unique(cell_lab)))
+    return cell_lab[cell_id].astype(np.int64), len(np.unique(cell_lab))
 
 
 def face_components(faces: np.ndarray, weld: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -142,7 +141,7 @@ def boundary_metrics(faces: np.ndarray, weld: np.ndarray) -> dict:
         loops = int(len(b) - len(verts) + n_comp)
     return {
         "edges": int(n_edges),
-        "boundary_edges": int(len(b)),
+        "boundary_edges": len(b),
         "boundary_edge_frac": float(len(b) / n_edges),
         "nonmanifold_edges": int(nested.sum()),
         "nonmanifold_frac": float(nested.sum() / n_edges),
@@ -161,8 +160,8 @@ def mesh_metrics(soup: TriangleSoup, weld_tol: float) -> dict:
     order = np.argsort(area_per)[::-1]
     total = float(area.sum())
     return {
-        "faces": int(len(f)),
-        "verts": int(len(v)),
+        "faces": len(f),
+        "verts": len(v),
         "welded_verts": nweld,
         "weld_tol": weld_tol,
         "degenerate_faces": int((area <= 1e-12).sum()),
@@ -170,7 +169,7 @@ def mesh_metrics(soup: TriangleSoup, weld_tol: float) -> dict:
         "area_median": float(np.median(area)),
         "area_p01": float(np.percentile(area, 1)),
         "area_p05": float(np.percentile(area, 5)),
-        "components": int(len(sizes)),
+        "components": len(sizes),
         "largest_component_faces": int(sizes[order[0]]),
         "largest_component_area_frac": float(area_per[order[0]] / total) if total else 0.0,
         "components_ge10_faces": int((sizes >= 10).sum()),
@@ -276,8 +275,8 @@ def prune_soup(
         component_coverage=component_coverage,
         min_component_faces=min_component_faces,
         max_radius_mult=max_radius_mult,
-        faces_in=int(len(f)),
-        faces_out=int(len(out.faces)),
+        faces_in=len(f),
+        faces_out=len(out.faces),
         kept_area_frac=float(area[keep].sum() / max(area.sum(), 1e-12)),
         removed=removed,
         before=mesh_metrics(soup, weld_tol),

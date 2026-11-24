@@ -52,13 +52,13 @@ class TriangleSoup:
         c = self.verts[f[:, 2]]
         area = 0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1)
         return {
-            "verts": int(len(self.verts)),
-            "faces": int(len(f)),
+            "verts": len(self.verts),
+            "faces": len(f),
             "degenerate_faces": int((area <= 1e-12).sum()),
             "mean_area": float(area.mean()),
             "bbox_min": self.verts.min(axis=0).round(4).tolist(),
             "bbox_max": self.verts.max(axis=0).round(4).tolist(),
-            "unique_colors": int(len(np.unique(self.colors[:, :3], axis=0))),
+            "unique_colors": len(np.unique(self.colors[:, :3], axis=0)),
         }
 
 
