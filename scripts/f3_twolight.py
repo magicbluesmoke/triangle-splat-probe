@@ -52,6 +52,8 @@ def main() -> int:
     ap.add_argument("--mode", default="one_sided")
     ap.add_argument("--lam", default="0,1000",
                     help="comma list of relative prior strengths to compare")
+    ap.add_argument("--adjacency", choices=("welded", "knn"), default="welded",
+                    help="welded for synthetic sets; knn for the capture exports, which share no vertices")
     ap.add_argument("--cache", default="out/.cache/albedo_pool")
     ap.add_argument("--out", default="out/f3_twolight.json")
     args = ap.parse_args()
@@ -60,7 +62,7 @@ def main() -> int:
     cams = [c["view"] for c in json.loads((root / "cameras.json").read_text())]
     views = [v for v in (args.views.split(",") if args.views else cams) if v]
     out = {"gt": str(root), "views": len(views), "samples": args.samples,
-           "mode": args.mode}
+           "mode": args.mode, "adjacency": args.adjacency}
 
     pools, timing = {}, {}
     for rig in ("A", "B"):
@@ -69,7 +71,7 @@ def main() -> int:
                                    Path(args.cache), "full")
         timing[rig] = round(time.perf_counter() - t0, 1)
         pools[rig] = {"ata": ctx["ata"], "atb": ctx["atb"]}
-    edges = prior.face_adjacency_welded(ctx["verts"], ctx["faces"])
+    edges = solve_mod.build_edges(ctx["verts"], ctx["faces"], args.adjacency)
     truth = sh.gt_albedo_from_soup(ctx["soup"].colors[:, :3])
     known = ctx["seen"] > 0
     cap = float(np.median(ctx["ata"][known]))
