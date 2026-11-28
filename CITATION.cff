@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+message: "If you use this artifact, cite it as below."
+title: "triangle-splat-probe: what transfers and what does not when shading triangle splats"
+type: software
+authors:
+  - family-names: Anselmi
+    given-names: Michael
+    alias: magicbluesmoke
+repository-code: "https://github.com/magicbluesmoke/triangle-splat-probe"
+url: "https://github.com/magicbluesmoke/triangle-splat-probe"
+license: MIT
+abstract: >-
+  A measured probe of shaded triangle splatting against the Triangle Splatting
+  authors' exports: per-face albedo solving and relighting (F1-F3), outlier
+  rejection across lighting conditions (F4), frame cost on CPU and GPU (F5-F6),
+  prior-strength selection across four scene classes (F7-F8), and the value of a
+  second lighting condition at capture scale against an authored albedo (F9).
+  Reports the failures as well as the passes; every claim is a hashed JSON report
+  in evidence/.
+keywords:
+  - triangle splatting
+  - inverse rendering
+  - per-face albedo
+  - relighting
+  - real-time rendering
+date-released: "2026-11-28"
+version: "1.0"

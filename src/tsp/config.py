@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-HOME = Path(os.environ.get("HOME", "/home/michael"))
+HOME = Path(os.environ.get("HOME") or Path.home())
 
 BLENDER_BIN = Path(
     os.environ.get("BLENDER_BIN", str(HOME / ".local/share/blender/blender"))

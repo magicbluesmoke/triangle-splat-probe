@@ -1,13 +1,48 @@
 # triangle-splat-probe
 
-Minimum-viable experiment for **shaded triangle splatting**. Answers one question, cheaply:
+A measured probe of **shaded triangle splatting**: can a triangle-splat scene be lit by a
+normal renderer's lights, and can its per-face albedo be separated from the illumination it
+was captured under?
 
-> Can a triangle-splat scene be lit by a normal renderer's lights, and can its albedo be
-> separated from the illumination it was captured under?
+Nine experiments (F0-F9) against the Triangle Splatting authors' own exports, each with a
+stated gate, a tracked JSON report in `evidence/`, and a sha256 manifest. Short answer:
+
+- **The albedo solve relights.** F1 passes all four gate checks: 32.36 dB held-out relight
+  against 32.10 dB novel-view, albedo RMSE 0.011, normal error 0.5 deg.
+- **Nobody can pick the prior strength from data alone.** Every data-only selector tested is
+  maximised by over-smoothing: held-out residual and half-split stability both run to the grid
+  edge (F7/F8). What ships is a stated smoothing length in metres, not a selector.
+- **A second lighting condition is worth 11% of the albedo error without a prior and 3-5%
+  with one**, because 83% of the capture is unobserved by either rig (F9). Coverage binds, not
+  light count.
+- **The analytic per-frame path is 3.7-48x over a 3 ms 1080p budget** and a shadow map caps
+  the penumbra at 25.6 dB against a 30 dB gate; bias, map size, tap count and PCSS all move it
+  by < 0.01 (F5/F6). Static lighting wants baked or ray-traced irradiance, not per-frame
+  analytic shading.
+
+Every claim above is a number in `evidence/*.json`, hashed in `evidence/MANIFEST.json`, with
+the command that produced it under `Run`. The README records the failures as carefully as the
+passes, including one table that was withdrawn because it could not be reproduced.
+`pytest -q` is green (142 tests) and `scripts/smoke.sh` prints `SMOKE OK`.
+
+**Scope and its weakest point.** One capture (the Room export, 973,048 faces) plus synthetic
+classes; no engine integration. The capture-scale albedo ground truth is an authored
+8-cluster paint, not a measured albedo — a piecewise-constant GT favours a smoothing prior, so
+the prior's share of the credit in F2/F9 is an upper bound. That is stated in `Known gaps` and
+it is the first thing a reviewer should attack.
+
+**Data.** `data/` and `out/` are gitignored: the Room and Garden exports belong to the
+Triangle Splatting authors and are not redistributed here. Every number in `evidence/` is
+checkable from the diff alone; re-deriving one needs those exports, Blender 4.5 LTS and (for
+F6) a Vulkan GPU.
+
+**License.** MIT for the code; CC BY 4.0 for the prose and the JSON reports. Cite with
+`CITATION.cff`.
 
 Everything else (LOD, streaming, OIT, engine plugins, animation) is deliberately out of scope.
 
-Design rationale, gates and schedule: `~/Documents/06_Reference/Research/Triangle-Splatting-Game-Viability.md`.
+The experiment plan behind the numbering was a private design note and is not part of this
+repository; each section below states its own gate, so nothing depends on it.
 
 ## Why Blender
 
