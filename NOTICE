@@ -1,0 +1,14 @@
+Scope of the licenses
+
+Code (src/, scripts/, tests/, blender/) — MIT, see LICENSE.
+
+Prose (README.md, CITATION.cff) and the JSON reports in evidence/ — Creative
+Commons Attribution 4.0 International (CC BY 4.0),
+https://creativecommons.org/licenses/by/4.0/
+
+Third-party scene data is NOT distributed with this repository. data/ and out/
+are gitignored: the Triangle Splatting authors' exports (Room, Garden and the
+other COFF exports), the Blender/Cycles ground-truth renders derived from them,
+and every solver output stay on the machine that produced them and remain
+subject to their own terms. See "External assets" in README.md for where the
+exports come from.
