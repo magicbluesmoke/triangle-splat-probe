@@ -1,0 +1,26 @@
+name: tests
+
+# The claim on the README is "pytest -q is green"; this makes it checkable without
+# cloning. The third-party captures are not in the repo (data/ is gitignored), so
+# the capture-derived tests skip by design: expect 135 passed, 7 skipped.
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: pytest
+        run: python -m pytest -q
