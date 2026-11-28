@@ -1,5 +1,7 @@
 # triangle-splat-probe
 
+[![tests](https://github.com/magicbluesmoke/triangle-splat-probe/actions/workflows/tests.yml/badge.svg)](https://github.com/magicbluesmoke/triangle-splat-probe/actions/workflows/tests.yml)
+
 A measured probe of **shaded triangle splatting**: can a triangle-splat scene be lit by a
 normal renderer's lights, and can its per-face albedo be separated from the illumination it
 was captured under?
