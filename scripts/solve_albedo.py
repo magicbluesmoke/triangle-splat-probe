@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import time
 from pathlib import Path
 
 import numpy as np
@@ -80,7 +81,7 @@ def accumulate(gt: Path, rig: str, views: list[str], samples: int, mode: str,
     view_key = hashlib.sha1(",".join(sorted(views)).encode()).hexdigest()[:8]
     key = cache and cache.with_name(
         f"{cache.stem}_{SHADE_CACHE_VERSION}_{gt.name}_{rig}_s{samples}_{mode}"
-        f"_{shadow_fit}_v{len(views)}-{view_key}.npz"
+        f"_{shadow_fit}_v{len(views)}-{view_key}_{sh.RASTER_BACKEND}.npz"
     )
     if key and key.exists():
         z = np.load(key)
@@ -94,6 +95,7 @@ def accumulate(gt: Path, rig: str, views: list[str], samples: int, mode: str,
         seen = np.zeros(n_faces, dtype=np.int64)
         pixels = 0
         for view in views:
+            t_view = time.perf_counter()
             img = srgb_to_linear(np.asarray(Image.open(gt / "gt" / f"{view}_{rig}.png").convert("RGB")))
             out = sh.shade_view(verts, faces, cams[view], rigs[rig], res,
                                 np.zeros((n_faces, 3)), samples, mode,
@@ -109,6 +111,8 @@ def accumulate(gt: Path, rig: str, views: list[str], samples: int, mode: str,
             np.add.at(atr2, fid, target * target)
             np.add.at(seen, fid, 1)
             pixels += int(mask.sum())
+            print(f"  {rig} {view} {time.perf_counter() - t_view:.1f}s "
+                  f"face_px={int(mask.sum())}", flush=True)
         if key:
             key.parent.mkdir(parents=True, exist_ok=True)
             np.savez(key, ata=ata, atb=atb, atr2=atr2, seen=seen, pixels=pixels)

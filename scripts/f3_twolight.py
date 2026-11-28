@@ -54,7 +54,11 @@ def main() -> int:
                     help="comma list of relative prior strengths to compare")
     ap.add_argument("--adjacency", choices=("welded", "knn"), default="welded",
                     help="welded for synthetic sets; knn for the capture exports, which share no vertices")
+    ap.add_argument("--shadow-fit", choices=("full", "robust"), default="full",
+                    help="full for synthetic sets; robust for the capture exports, whose AABB is 14x the room")
     ap.add_argument("--cache", default="out/.cache/albedo_pool")
+    ap.add_argument("--joint-iters", type=int, default=40,
+                    help="cap on the unknown-exposure alternation; it stops early on tol")
     ap.add_argument("--out", default="out/f3_twolight.json")
     args = ap.parse_args()
 
@@ -62,13 +66,14 @@ def main() -> int:
     cams = [c["view"] for c in json.loads((root / "cameras.json").read_text())]
     views = [v for v in (args.views.split(",") if args.views else cams) if v]
     out = {"gt": str(root), "views": len(views), "samples": args.samples,
-           "mode": args.mode, "adjacency": args.adjacency}
+           "mode": args.mode, "adjacency": args.adjacency,
+           "shadow_fit": args.shadow_fit, "raster_backend": sh.RASTER_BACKEND}
 
     pools, timing = {}, {}
     for rig in ("A", "B"):
         t0 = time.perf_counter()
         ctx = solve_mod.accumulate(root, rig, views, args.samples, args.mode,
-                                   Path(args.cache), "full")
+                                   Path(args.cache), args.shadow_fit)
         timing[rig] = round(time.perf_counter() - t0, 1)
         pools[rig] = {"ata": ctx["ata"], "atb": ctx["atb"]}
     edges = solve_mod.build_edges(ctx["verts"], ctx["faces"], args.adjacency)
@@ -90,16 +95,26 @@ def main() -> int:
             rows[f"single_{rig}"] = scaled_median_err(single(pools[rig], lam), truth, known)
         for unknown in (False, True):
             res = tl.joint_solve([pools["A"], pools["B"]], edges, lam=lam,
-                                 unknown_scale=unknown, solver="amg")
+                                 unknown_scale=unknown, solver="amg",
+                                 iters=args.joint_iters)
             key = "joint_unknown_scale" if unknown else "joint_known_scale"
             rows[key] = scaled_median_err(res["albedo"], truth, known)
             rows[key + "_scales"] = res["scales"]
+            rows[key + "_iters"] = res["iterations"]
+            rows[key + "_converged"] = res["converged"]
+            rows[key + "_history"] = res["history"]
         best = min(rows["single_A"], rows["single_B"])
+        metrics = ("single_A", "single_B", "joint_known_scale", "joint_unknown_scale")
         out["by_lambda"][f"{lam_rel:g}"] = {
             "lambda_rel": lam_rel,
-            "albedo_scaled_median_err": {k: v for k, v in rows.items() if "scales" not in k},
+            "albedo_scaled_median_err": {k: rows[k] for k in metrics},
             "scales": {"known": rows["joint_known_scale_scales"],
                        "unknown": rows["joint_unknown_scale_scales"]},
+            "iters": {"known": rows["joint_known_scale_iters"],
+                      "unknown": rows["joint_unknown_scale_iters"]},
+            "converged": {"known": rows["joint_known_scale_converged"],
+                          "unknown": rows["joint_unknown_scale_converged"]},
+            "history": rows["joint_unknown_scale_history"],
             "best_single": best,
             "joint_gain_vs_best_single": rows["joint_unknown_scale"] / best,
         }

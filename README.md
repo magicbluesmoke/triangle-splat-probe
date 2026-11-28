@@ -52,7 +52,7 @@ Pass criteria:
 Fail signature: relight PSNR collapses while novel-view PSNR holds — that is baked lighting in the
 albedo, and it is the failure mode that would sink the whole idea.
 
-## Status (2026-11-23)
+## Status (2026-11-28)
 
 Scaffold is built and the pipeline is verified end to end on this host (Blender 4.5.16 LTS,
 Cycles CPU, no display server). What exists and runs:
@@ -66,7 +66,7 @@ Cycles CPU, no display server). What exists and runs:
 | F1 CPU rasteriser (geometry pass) | working, 8 tests | 24/24 views; albedo PSNR 34.4-55.4 dB, normal error 0.5 deg median |
 | Embree geometry backend (capture scale) | working, 13 tests | 24/24 views match scanline (worst 3 px); Room 973k faces 20.4 -> 1.7 s/view |
 | F1 shading pass (soft shadows, face normals) | working, 20 tests | ray-sampled sun shadows on `gt24_flat`: rig A 32.10 dB median (min 29.51), rig B 31.14 held out (min 29.13) |
-| F1 albedo solve + low-evidence prior | working, 14 tests | on `gt24_flat`: median face error 16.3% -> 3.18%, weak-190 26.1% -> 3.28%, held-out relight 24.40 -> 32.36 dB, lambda_rel 1000 |
+| F1 albedo solve + low-evidence prior | working, 14 tests | on `gt24_flat`: median face error 9.8% -> 3.2%, weak-190 92.4% -> 3.3%, held-out relight 32.36 dB (6 views), lambda_rel 1000 |
 | Geometric prune + coverage metrics | working, 19 tests | `tsp.prune` CLI, `scripts/analyze_coverage.py` |
 | F2 capture rigs + direct-only GT renderer | working, 5 tests | 16-view ring inside the Room capture; 32 GT views in 39 s |
 | F2 albedo solve at capture scale | working, 3 tests | Room: 16.9% of faces observed; held-out rig 26.91 dB median (min 23.81) |
@@ -78,7 +78,8 @@ Cycles CPU, no display server). What exists and runs:
 | F7 Garden pre-check (`scripts/build_garden_f7.py`) | blocked, measured | model 16.1 dB rig A / 7.5 dB rig B vs the Garden's own render; sun reaches 1.6% of faces |
 | F7 second/third class (`--class hall|gallery`) | **solve transfers** | hall 2.50% / 30.93 dB, gallery 5.43% / 32.30 dB (room 3.18% / 32.36); lambda rule fails on all three coverages |
 | F8 lambda parameterisation (`--smoothing-length`, `--class atrium`) | **replaced, bounded** | two data-only selectors fail; `L=2 m` predicts 210.5 exactly on a class it never saw, costs 30% p90 there |
-| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (137 tests) |
+| F9 two conditions at capture scale (`data/f9_twolight`) | **answered** | authored 8-cluster albedo on the Room soup: prior-free gain 11% (0.934 -> 0.828), with prior 2.7-4.5%; rig B alone reconstructs nothing |
+| Metrics + verdict gate | working | `tsp.metrics.relight_verdict`, `pytest -q` green (142 tests) |
 | Smoke harness with regression guards | working | `./scripts/smoke.sh` -> SMOKE OK, includes raster validation |
 
 ### Where the numbers live
@@ -449,29 +450,35 @@ and turns upward once the prior starts flattening real material boundaries.
 
 | lambda (x median ata) | median face err | p90 | weak-190 | held-out faces | relight (3 views) |
 |---|---|---|---|---|---|
-| 0 (no prior) | 0.163 | 0.852 | 0.852 | 0.235 | 24.40 |
-| 1e-4 | 0.146 | 1.382 | 0.955 | 0.042 | 24.40 |
-| 1e-3 | 0.124 | 0.993 | 0.864 | 0.042 | 24.40 |
-| 1e-2 | 0.114 | 0.842 | 0.816 | 0.042 | 24.40 |
-| 0.1 | 0.099 | 0.623 | 0.348 | 0.041 | 24.41 |
-| 1 | 0.062 | 0.381 | 0.104 | 0.041 | 24.46 |
-| 10 | 0.040 | 0.259 | 0.058 | 0.040 | 24.76 |
-| 100 | 0.031 | 0.163 | 0.039 | 0.041 | 25.13 |
-| **1000 (chosen)** | **0.019** | **0.079** | **0.017** | **0.021** | **25.22** |
-| 10000 (over-smoothed) | 0.046 | 0.066 | 0.048 | 0.046 | 25.24 |
+| 0 (no prior) | 0.098 | 0.924 | 0.924 | 0.120 | 32.67 |
+| 1e-4 | 0.088 | 0.435 | 0.219 | 0.043 | 32.67 |
+| 1e-3 | 0.081 | 0.294 | 0.187 | 0.042 | 32.67 |
+| 1e-2 | 0.073 | 0.198 | 0.152 | 0.042 | 32.67 |
+| 0.1 | 0.058 | 0.136 | 0.088 | 0.042 | 32.66 |
+| 1 | 0.040 | 0.094 | 0.053 | 0.040 | 32.65 |
+| 10 | 0.032 | 0.071 | 0.039 | 0.038 | 32.65 |
+| 100 | 0.031 | 0.056 | 0.030 | 0.036 | 32.63 |
+| **1000 (chosen)** | 0.032 | **0.049** | 0.033 | 0.031 | 32.61 |
+| 10000 | 0.028 | 0.067 | 0.058 | 0.028 | 32.62 |
 
-A prior too weak to help still hurts (1e-4 to 1e-2 push p90 *above* the no-prior value): it
-redistributes a little mass without adding information, which is worse than leaving the noise
-clipped. The useful range is 100-1000.
+This is `evidence/albedo_solve_flat.json`, scored against `data/gt24_flat`. An earlier table in
+this slot (a 24.40 dB relight column, no-prior median 0.163) was measured against the retired
+smooth-shaded `gt24_lambert` and is not reproducible from the tracked sweep; it is replaced here
+rather than kept, because a table that cannot be regenerated reads as current fact.
 
-Held-out rig B relight, six views: **23.02 -> 25.37 dB median**. Per view the control decays
-with camera index (25.10, 24.40, 23.77, 22.27, 20.12, 18.93) while the prior is flat
-(25.62, 25.16, 25.22, 25.44, 25.55, 25.30): the prior removes a failure that was growing with
-view angle, not just a constant offset.
+The prior's entire effect is on faces with no evidence. Median error 0.098 -> 0.032, held-out
+faces 0.120 -> 0.031, weak-190 0.924 -> 0.033. It does **not** move the relight: the 3-view
+column spans 32.61-32.67 dB across all ten lambda values, a 0.06 dB spread, which is the same
+finding F2 makes independently at capture scale (26.21-26.89 dB, flat).
 
-The `10000` row is the over-smoothing signature — median error doubles while p90 *falls*,
-because a flat field looks tidy in aggregate and destroys real material boundaries. That is why
-selection is on held-out-face error, not on total error.
+Selection is on held-out **p90**, not the median: p90 bottoms out at 1000 (0.0514) and turns up
+at 1e4 (0.0681), while the held-out median keeps falling to the grid edge (0.0253 at 1e6). That
+divergence is the over-smoothing signature — the field flattens, the aggregate looks tidy, and
+real material boundaries go with it, which the weak band (0.033 -> 0.058) and p90 both show.
+
+Held-out rig B relight of the chosen solve, six views: 32.61, 33.03, 32.61, 32.10, 31.43,
+30.87 dB, median **32.36** (min 30.87). It still decays with camera index, but from a floor 7-9 dB
+above the pre-`gt24_flat` run: the view-angle failure the GT switch was chasing.
 
 **What the prior did not fix.** Grouping faces by GT albedo exposes a different residual:
 
@@ -489,9 +496,11 @@ at 38% and 3% error after the prior. That is a localized shading-model deficit, 
 prior evidence — and it was the shadow lookup, see above. (Numbers in this block are from
 before the PCF fix.)
 
-#### Re-solve after the PCF shadow fix
+#### Re-solve after the PCF shadow fix (pre-`gt24_flat` history)
 
-Same sweep, same selection rule, cache version bumped so the old normal equations cannot leak
+Kept as a record of what the shadow fix bought under the old smooth-shaded GT, not as current
+numbers — the tracked sweep above supersedes it. Same sweep, same selection rule, cache version
+bumped so the old normal equations cannot leak
 in. `lambda` lands on 1000 again, so the prior strength is stable across the shading change:
 
 ```
@@ -968,15 +977,77 @@ measurement, and no claim that any automatic rule transfers. The F7 instruction
 is answered in the negative: there is no data-only criterion, so the honest
 artefact is a stated tolerance plus a report that shows what it cost.
 
+## F9 — the second condition at capture scale, scored against authored albedo (2026-11-28)
+
+F3 answered "does a second lighting condition identify the albedo" on a 5,582-face
+synthetic room where the albedo was known. F2 answered "does the per-face model
+survive a real capture" but had no albedo GT — it could only score held-out PSNR
+against a capture whose colours are baked radiance. F9 is the intersection: the
+capture's geometry and rigs, with an albedo that is known.
+
+**Dataset.** `scripts/build_f9_twolight.py` paints the Room soup (973,048 faces)
+with a deterministic 8-cluster albedo — k-means over position and orientation,
+fixed seed — and re-renders GT from that painted soup by `blender/render_rigs.py`
+(`max_bounces=0`, specular 0, world 0), so solver and renderer see byte-identical
+geometry. Cameras and rigs are F2's verbatim (16-view ring, A = sun + area,
+B = sun + point): the same two conditions, not re-anchored per scene.
+
+**Protocol.** F2's capture settings throughout — `--mode two_sided`,
+`--shadow-fit robust`, `--adjacency knn`, `--samples 4` — because changing any of
+them changes what a number means. The geometry backend is embree
+(`TSP_RASTER_BACKEND=embree`, 5 s/view against the scanline loop's 20 s at this
+face count, validated to 3 px in `evidence/rayraster_validate.json`), recorded in
+the report as `raster_backend`.
+
+| lambda_rel | rig A alone | rig B alone | A+B, exposure known | A+B, exposure solved | solved / best single |
+|---|---|---|---|---|---|
+| 0 (no prior) | 0.934 | 1.000 | 0.828 | 0.828 | **0.886** |
+| 10 | 0.606 | 0.760 | 0.592 | 0.590 | 0.973 |
+| 1000 | 0.582 | 0.645 | 0.550 | 0.555 | 0.954 |
+
+Median relative albedo error over the 164,895 faces either rig observes
+(`evidence/f9_twolight.json`). The single-condition column is the estimate after
+the best global scale, so the unidentifiable global factor is not being counted.
+
+**The second condition is worth a tenth of what it was worth on 5.6k faces.**
+Prior-free, A+B moves 0.934 -> 0.828, an 11% cut; on the synthetic room the same
+pair cut error 24%. The difference is coverage, not lighting: 16.9% of the
+capture's faces are seen at all, so a second view of the same 16.9% adds evidence
+mostly to faces that already had some, and the 83% nobody sees stay at the
+prior's answer. The synthetic room had no such hole.
+
+**With the prior in place the second condition is decoration.** 0.606 -> 0.590
+at `lambda_rel = 10` (2.7%), 0.582 -> 0.555 at 1000 (4.5%). That is F3's finding
+reproduced at 174x the face count: the prior is doing the reconstruction, and the
+second light only polishes what the first one already determined. Nothing here
+justifies a second capture campaign for accuracy — only for outlier rejection,
+which is what F4 said (three conditions outvote a corrupted face; two cannot).
+
+**Rig B alone is not an estimate.** At zero prior it scores exactly 1.000 —
+nothing reconstructed — because it lights 48-54% of pixels, at a median radiance
+1/19 of rig A's, and the smoothing prior has nothing to work with. The joint
+solve is not averaging two independent estimates; it is using B to corroborate.
+
+**Exposure ambiguity is not what limits this.** The known-exposure arm is within
+0.005 of the solved one (0.592 vs 0.590; 0.550 vs 0.555), and the solved per-rig
+gains land at 1.09-1.32 / 0.79-0.90, i.e. the model's own units are already
+inside ~15% of truth. F3's headline — that the global scale is unidentifiable and
+has to be factored out of the metric — still holds, but it is not where the error
+lives.
+
+**Convergence caveat.** The solved-exposure alternation is capped at 40
+iterations and does not reach its `1e-8` delta tolerance at this scale: the last
+five deltas are 1-2e-3 and slowly decreasing, so those two columns are a stopping
+point, not a fixed point. The ordering is stable across all three lambda values
+and the prior-free arm (which is a single exact solve) carries the conclusion.
+
 ## Known gaps
 
-- **The F1 lambda table (the one with a 24.40 dB relight column) is not
-  reproducible from the tracked sweep.** `evidence/albedo_solve_flat.json`
-  reports 3-view relights of 32.6 dB and a held-out median that decreases to the
-  grid edge, not the turnover the table shows at 1e4. It was measured in an
-  earlier configuration; the current numbers are the tracked ones and the F7
-  section above uses only those. The table needs re-deriving or deleting before
-  it is quoted as current.
+- **The solved-exposure alternation does not converge at capture scale.** F9's `joint_unknown_scale`
+  columns are a 40-iteration stopping point (last deltas 1-2e-3, tolerance 1e-8), not a fixed point,
+  so the 2.7-4.5% gain figure is accurate to roughly the last digit only. The prior-free arm is a
+  single exact solve and carries the headline; extending the alternation needs a preconditioner
+  scaled to 3.6 M graph edges, not a bigger `--joint-iters`.
 
 - **The old canonical GT was in a different shading class (fixed 2026-11-22).** `gt24_lambert`
   came from the procedural room, so sphere/cylinder/cone carried interpolated vertex normals;
@@ -1075,6 +1146,13 @@ artefact is a stated tolerance plus a report that shows what it cost.
    colours are albedo; the F0 measurement (N.L correlation 0.25) says they are baked radiance, so
    a real relight claim still needs a captured scene with two lighting conditions.
 
+   **Answered 2026-11-28 (F9).** The capture with a known albedo — F2's Room
+   geometry and rigs painted with a deterministic 8-cluster albedo — solves to
+   0.934 median error from one condition with no prior, 0.828 from two (an 11%
+   cut), and 0.582 -> 0.555 at the shipped prior. The unobserved 83% of the
+   surface is the binding constraint, not the number of lights: a second capture
+   campaign buys 3-5% accuracy, or outlier rejection (F4), and nothing more.
+
 6. **F6 closed the shadow-map question; the next renderer decision is ray-traced visibility.**
    The GPU frame matches the CPU reference exactly on geometry, normals and N.L (corr 1.0000),
    and on binary shadow placement (0.992-1.0), but a shadow map cannot reproduce the ray-sampled
@@ -1120,6 +1198,8 @@ scripts/analyze_coverage.py  holes, silhouette parts, faceting, before/after del
 scripts/validate_raster.py   rasteriser vs Blender albedo/normal passes, per view
 scripts/validate_rayraster.py  Embree vs scanline: agreement per view, timing, Room scale
 scripts/build_room_f2.py  F2: camera ring + two rigs for the Room capture, optional GT render
+scripts/build_f9_twolight.py  F9: authored 8-cluster albedo on the Room soup + GT render
+scripts/f3_twolight.py   two-condition albedo: one rig, the other, both with known/solved exposure
 scripts/shade_validate.py    shaded GT albedo vs Cycles beauty, per view and rig
 scripts/solve_albedo.py      per-face albedo solve, lambda sweep, held-out relight
 scripts/ambient_const.py     scalar/occlusion/dark-fill ambient family fit, view split
@@ -1182,6 +1262,9 @@ $BLENDER_BIN --background --python blender/build_synthetic.py -- \
   --relight-rig B --relight-views 6 --solver direct --out out/f7_hall_solve.json
 .venv/bin/python scripts/solve_albedo.py --gt data/f7_gallery --rig A \
   --relight-rig B --relight-views 6 --solver direct --out out/f7_gallery_solve.json
+TSP_RASTER_BACKEND=embree .venv/bin/python scripts/f3_twolight.py \
+  --gt data/f9_twolight --adjacency knn --mode two_sided --shadow-fit robust \
+  --samples 4 --lam 0,10,1000 --out out/f9_twolight.json      # F9, ~50 min of solves
 ```
 
 ## Handoff format

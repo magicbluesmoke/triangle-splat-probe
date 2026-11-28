@@ -42,6 +42,7 @@ def test_manifest_matches_the_files_on_disk():
         "f8_atrium_sweep.json",
         "f8_atrium_length.json",
         "f8_selectors.json",
+        "f9_twolight.json",
     }
     for rec in manifest["files"]:
         digest = hashlib.sha256((EV / rec["file"]).read_bytes()).hexdigest()

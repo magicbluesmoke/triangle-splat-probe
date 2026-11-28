@@ -1,6 +1,6 @@
 {
-  "commit": "382a43b",
-  "collected_utc": "2026-11-23T18:49:34+00:00",
+  "commit": "c1c956c",
+  "collected_utc": "2026-11-28T22:39:21+00:00",
   "files": [
     {
       "file": "verdict.json",
@@ -113,6 +113,13 @@
       "bytes": 5076,
       "sha256": "2e55c1d627da2aa3ca8ce01712c43d073f193fd607eadc9e933ddae236633d98",
       "source_mtime": "2026-11-23T18:49:28+00:00"
+    },
+    {
+      "file": "f9_twolight.json",
+      "source": "out/f9_twolight.json",
+      "bytes": 7894,
+      "sha256": "a791c1b861092bc4f76c3dc0c037f08c2a8a9550d79a450a13be2f05f1f2673f",
+      "source_mtime": "2026-11-28T22:39:10+00:00"
     }
   ]
 }
