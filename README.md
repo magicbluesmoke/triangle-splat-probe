@@ -23,7 +23,8 @@ stated gate, a tracked JSON report in `evidence/`, and a sha256 manifest. Short 
 Every claim above is a number in `evidence/*.json`, hashed in `evidence/MANIFEST.json`, with
 the command that produced it under `Run`. The README records the failures as carefully as the
 passes, including one table that was withdrawn because it could not be reproduced.
-`pytest -q` is green (142 tests) and `scripts/smoke.sh` prints `SMOKE OK`.
+`pytest -q` is green (142 tests; 7 of them skip on a checkout without the captures,
+which is what a public clone gets) and `scripts/smoke.sh` prints `SMOKE OK`.
 
 **Scope and its weakest point.** One capture (the Room export, 973,048 faces) plus synthetic
 classes; no engine integration. The capture-scale albedo ground truth is an authored

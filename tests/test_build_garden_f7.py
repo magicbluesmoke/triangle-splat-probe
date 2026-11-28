@@ -56,6 +56,8 @@ def test_rigs_keep_the_two_rig_classes_and_are_deterministic():
 
 def test_robust_frame_is_derived_from_the_capture(tmp_path, monkeypatch):
     """The robust frame must be derived from data, not tuned by hand."""
+    if not Path(g.SRC).exists():
+        pytest.skip("Room capture not distributed with this repo (data/ is gitignored)")
     target, span = g.robust_frame()
     half = float(np.linalg.norm(span) / 2.0)
     assert half > 1.0
